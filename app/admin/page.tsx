@@ -2,248 +2,188 @@
 
 import Navbar from "@/components/Navbar";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useRouter } from "next/navigation";
 import {
   FaBox, FaClipboardList, FaPlusCircle, FaShoppingCart, FaTools,
   FaFileInvoice, FaChartPie, FaPenNib, FaTags, FaShieldAlt, FaArrowRight,
-  FaComments, FaLayerGroup, FaTruck, FaKey, FaImages, FaHandshake, FaFileInvoiceDollar, FaUsers
+  FaComments, FaLayerGroup, FaTruck, FaKey, FaImages, FaHandshake,
+  FaFileInvoiceDollar, FaUsers, FaQuestionCircle, FaSearch, FaStream
 } from "react-icons/fa";
+
+type Item = { title: string; href: string; icon: React.ReactNode; desc: string };
+type Section = { category: string; accent: string; items: Item[] };
 
 export default function AdminDashboard() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
-  const [userRole, setUserRole] = useState<"super_admin" | "data_entry" | "">(""); // <-- NEW STATE
+  const [userRole, setUserRole] = useState<"super_admin" | "data_entry" | "">("");
+  const [query, setQuery] = useState("");
 
-  // --- AUTH CHECK ---
   useEffect(() => {
     const init = async () => {
       const { data: { user } } = await supabase.auth.getUser();
-      
       const superAdminEmail = "rigbuilders123@gmail.com";
-      const freelancerEmail = "freelancer@gmail.com"; // <-- REPLACE THIS WITH FREELANCER EMAIL
-
-      if (!user) {
-        router.push("/");
-        return;
-      }
-
-      if (user.email === superAdminEmail) {
-        setUserRole("super_admin");
-      } else if (user.email === freelancerEmail) {
-        setUserRole("data_entry");
-      } else {
-        router.push("/"); // Kick out anyone else
-        return;
-      }
-      
+      const freelancerEmail = "freelancer@gmail.com";
+      if (!user) { router.push("/"); return; }
+      if (user.email === superAdminEmail) setUserRole("super_admin");
+      else if (user.email === freelancerEmail) setUserRole("data_entry");
+      else { router.push("/"); return; }
       setLoading(false);
     };
     init();
   }, [router]);
 
-  if (loading) return <div className="min-h-screen bg-[#121212] flex items-center justify-center text-white font-orbitron animate-pulse">Initializing Control Panel...</div>;
-
-  const adminSections = [
+  // accent = tailwind color token used for the icon tile + hover border.
+  const sections: Section[] = [
     {
-      category: "Core Operations",
+      category: "Order fulfilment",
+      accent: "purple",
       items: [
-        {
-          title: "Manual Entry",
-          href: "/admin/ops/create",
-          icon: <FaPlusCircle />,
-          desc: "Create offline orders or import sales from Amazon. Phase 1 of order lifecycle.",
-          color: "text-blue-400 border-blue-400/20 hover:bg-blue-400/10"
-        },
-        {
-          title: "Procurement",
-          href: "/admin/ops/procurement",
-          icon: <FaShoppingCart />,
-          desc: "Manage supply chain. Track items to buy, distributor costs, and intake.",
-          color: "text-yellow-400 border-yellow-400/20 hover:bg-yellow-400/10"
-        },
-        {
-          title: "Build Station",
-          href: "/admin/ops/builds",
-          icon: <FaTools />,
-          desc: "Assembly queue. Manage QC checklists, serial scanning, and packing.",
-          color: "text-purple-400 border-purple-400/20 hover:bg-purple-400/10"
-        },
-        {
-          title: "Docs & Dispatch",
-          href: "/admin/ops/documents",
-          icon: <FaFileInvoice />,
-          desc: "Generate tax invoices (PDF), print bills, and mark orders as shipped.",
-          color: "text-green-400 border-green-400/20 hover:bg-green-400/10"
-        },
-        {
-          title: "Chatbot Inbox",
-          href: "/admin/chatbot",
-          icon: <FaComments />,
-          desc: "Live WhatsApp/Instagram/Messenger conversations. Reply manually, pause the bot, or exclude numbers.",
-          color: "text-cyan-400 border-cyan-400/20 hover:bg-cyan-400/10"
-        },
-        {
-          title: "Shipping Hub",
-          href: "/admin/shipping",
-          icon: <FaTruck />,
-          desc: "Blue Dart account status, balance, live shipments and saved pickup addresses.",
-          color: "text-orange-400 border-orange-400/20 hover:bg-orange-400/10"
-        },
-        {
-          title: "Quotation Builder",
-          href: "/admin/quotations",
-          icon: <FaFileInvoiceDollar />,
-          desc: "Build a customer quotation by category, add parts or new ones, set validity, print to PDF.",
-          color: "text-green-400 border-green-400/20 hover:bg-green-400/10"
-        },
-        {
-          title: "Activation Keys",
-          href: "/admin/ops/activations",
-          icon: <FaKey />,
-          desc: "Mint standalone Aegis licence keys for warranty replacements, RMA units, or offline sales.",
-          color: "text-amber-400 border-amber-400/20 hover:bg-amber-400/10"
-        },
-      ]
+        { title: "Fulfilment Pipeline", href: "/admin/ops/pipeline", icon: <FaStream />, desc: "Run every stage from one page — receive, build, ship." },
+        { title: "Manual Entry", href: "/admin/ops/create", icon: <FaPlusCircle />, desc: "Create offline, Amazon or one-time orders." },
+        { title: "Orders Overview", href: "/admin/ops/orders", icon: <FaClipboardList />, desc: "Every order at a glance — status, payment, built first." },
+        { title: "Procurement", href: "/admin/ops/procurement", icon: <FaShoppingCart />, desc: "Buy parts, log costs, receive stock." },
+        { title: "Build Station", href: "/admin/ops/builds", icon: <FaTools />, desc: "Assembly queue, QC checklist, packing." },
+        { title: "Docs & Dispatch", href: "/admin/ops/documents", icon: <FaFileInvoice />, desc: "Invoices, thank-you notes, mark shipped." },
+        { title: "Shipping Hub", href: "/admin/shipping", icon: <FaTruck />, desc: "Blue Dart shipments and pickup addresses." },
+        { title: "Master Order List", href: "/admin/orders", icon: <FaClipboardList />, desc: "Full archive — edit or delete any order." },
+        { title: "Activation Keys", href: "/admin/ops/activations", icon: <FaKey />, desc: "Mint standalone Aegis licence keys." },
+      ],
     },
     {
-      category: "Management & Finance",
+      category: "Sales & customers",
+      accent: "emerald",
       items: [
-        {
-          title: "Product Inventory",
-          href: "/admin/products",
-          icon: <FaBox />,
-          desc: "Add or edit website products, manage prices, specs, and stock levels.",
-          color: "text-brand-silver border-white/10 hover:border-brand-purple hover:bg-brand-purple/5"
-        },
-        {
-          title: "Category Builder",
-          href: "/admin/categories",
-          icon: <FaLayerGroup />,
-          desc: "Create, edit and remove storefront categories, hub cards and images.",
-          color: "text-cyan-400 border-cyan-400/20 hover:bg-cyan-400/10"
-        },
-        {
-          title: "Master Order List",
-          href: "/admin/orders",
-          icon: <FaClipboardList />,
-          desc: "Searchable archive of all orders. Force-update statuses or delete records.",
-          color: "text-brand-silver border-white/10 hover:border-brand-purple hover:bg-brand-purple/5"
-        },
-        {
-          title: "Financial Overview",
-          href: "/admin/ops/finance",
-          icon: <FaChartPie />,
-          desc: "Real-time P&L analysis. Track revenue vs costs and export for CA.",
-          color: "text-emerald-400 border-emerald-400/20 hover:bg-emerald-400/10"
-        },
-        {
-          title: "Distributors",
-          href: "/admin/distributors",
-          icon: <FaHandshake />,
-          desc: "Manage supplier accounts, review their product submissions, and audit cost-price changes.",
-          color: "text-cyan-400 border-cyan-400/20 hover:bg-cyan-400/10"
-        },
-        {
-          title: "Customers",
-          href: "/admin/customers",
-          icon: <FaUsers />,
-          desc: "View, edit or delete customer contact details and their linked website accounts and quotations.",
-          color: "text-sky-400 border-sky-400/20 hover:bg-sky-400/10"
-        },
-      ]
+        { title: "Quotation Builder", href: "/admin/quotations", icon: <FaFileInvoiceDollar />, desc: "Build, save and send customer quotations." },
+        { title: "Customers", href: "/admin/customers", icon: <FaUsers />, desc: "View, edit and manage customer records." },
+        { title: "Distributors", href: "/admin/distributors", icon: <FaHandshake />, desc: "Supplier accounts and cost-price audits." },
+        { title: "Financial Overview", href: "/admin/ops/finance", icon: <FaChartPie />, desc: "Revenue vs cost P&L and CA exports." },
+      ],
     },
     {
-      category: "Marketing & Content",
+      category: "Catalog",
+      accent: "cyan",
       items: [
-        {
-          title: "Blog Editor",
-          href: "/admin/blog",
-          icon: <FaPenNib />,
-          desc: "Write and publish news, build guides, and manage comments.",
-          color: "text-pink-400 border-pink-400/20 hover:bg-pink-400/10"
-        },
-        {
-          title: "Coupon Manager",
-          href: "/admin/coupons",
-          icon: <FaTags />,
-          desc: "Create discount codes and track influencer/affiliate performance.",
-          color: "text-orange-400 border-orange-400/20 hover:bg-orange-400/10"
-        },
-        {
-          title: "Hero & Banners",
-          href: "/admin/hero",
-          icon: <FaImages />,
-          desc: "Manage the homepage hero slides and the banners on the desktops, products and accessories pages.",
-          color: "text-pink-400 border-pink-400/20 hover:bg-pink-400/10"
-        },
-      ]
-    }
+        { title: "Product Inventory", href: "/admin/products", icon: <FaBox />, desc: "Add or edit products, prices and stock." },
+        { title: "Category Builder", href: "/admin/categories", icon: <FaLayerGroup />, desc: "Storefront categories, hub cards and images." },
+      ],
+    },
+    {
+      category: "Conversations",
+      accent: "amber",
+      items: [
+        { title: "Chatbot Inbox", href: "/admin/chatbot", icon: <FaComments />, desc: "Live WhatsApp / Instagram / Messenger chats." },
+        { title: "Build Questions", href: "/admin/chatbot/questions", icon: <FaQuestionCircle />, desc: "Configure the chatbot's build questionnaire." },
+      ],
+    },
+    {
+      category: "Marketing & content",
+      accent: "pink",
+      items: [
+        { title: "Blog Editor", href: "/admin/blog", icon: <FaPenNib />, desc: "Write posts, guides and manage comments." },
+        { title: "Coupon Manager", href: "/admin/coupons", icon: <FaTags />, desc: "Discount codes and affiliate tracking." },
+        { title: "Hero & Banners", href: "/admin/hero", icon: <FaImages />, desc: "Homepage hero slides and page banners." },
+      ],
+    },
   ];
 
-  // --- ROLE-BASED UI FILTER ---
-  // If Super Admin, show all. If Freelancer, strip out everything except Product Inventory.
-  // --- ROLE-BASED UI FILTER ---
-  // If Super Admin, show all. If Freelancer, strip out everything except Product Inventory.
-  const visibleSections = adminSections.map(section => {
-    if (userRole === "super_admin") return section; 
+  const ACCENT: Record<string, { tile: string; hover: string; text: string }> = {
+    purple: { tile: "bg-brand-purple/15 text-brand-purple", hover: "hover:border-brand-purple/60", text: "group-hover:text-brand-purple" },
+    emerald: { tile: "bg-emerald-400/15 text-emerald-400", hover: "hover:border-emerald-400/60", text: "group-hover:text-emerald-400" },
+    cyan: { tile: "bg-cyan-400/15 text-cyan-400", hover: "hover:border-cyan-400/60", text: "group-hover:text-cyan-400" },
+    amber: { tile: "bg-amber-400/15 text-amber-400", hover: "hover:border-amber-400/60", text: "group-hover:text-amber-400" },
+    pink: { tile: "bg-pink-400/15 text-pink-400", hover: "hover:border-pink-400/60", text: "group-hover:text-pink-400" },
+  };
 
+  // Role filter: freelancers only see Product Inventory.
+  const roleScoped = useMemo(() => {
+    if (userRole === "super_admin") return sections;
     if (userRole === "data_entry") {
-      const allowedItems = section.items.filter(item => item.title === "Product Inventory");
-      if (allowedItems.length > 0) return { ...section, items: allowedItems };
-      return null;
+      return sections
+        .map((s) => ({ ...s, items: s.items.filter((i) => i.title === "Product Inventory") }))
+        .filter((s) => s.items.length > 0);
     }
-    return null;
-  }).filter(Boolean) as typeof adminSections; // Explicitly tells TypeScript the nulls are gone // Removes empty sections
+    return [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userRole]);
+
+  // Live search across titles + descriptions.
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return roleScoped;
+    return roleScoped
+      .map((s) => ({ ...s, items: s.items.filter((i) => (i.title + " " + i.desc).toLowerCase().includes(q)) }))
+      .filter((s) => s.items.length > 0);
+  }, [roleScoped, query]);
+
+  if (loading) return <div className="min-h-screen bg-[#121212] flex items-center justify-center text-white font-orbitron animate-pulse">Initializing Control Panel...</div>;
+
+  const totalShown = visible.reduce((n, s) => n + s.items.length, 0);
 
   return (
     <div className="min-h-screen bg-[#121212] text-white font-saira pb-20">
       <Navbar />
-      
       <div className="pt-32 px-6 max-w-7xl mx-auto">
-        <div className="flex items-center gap-4 mb-12 border-b border-white/10 pb-8">
-            <div className="w-16 h-16 rounded-2xl bg-brand-purple flex items-center justify-center text-3xl shadow-[0_0_30px_rgba(124,58,237,0.4)]">
-                <FaShieldAlt />
-            </div>
-            <div>
-                <h1 className="font-orbitron text-4xl font-bold text-white">COMMAND CENTER</h1>
-                <p className="text-brand-silver">Welcome back, Admin. Select a module to begin.</p>
-            </div>
+        {/* Header */}
+        <div className="flex flex-col md:flex-row md:items-center gap-5 mb-10 border-b border-white/10 pb-8">
+          <div className="w-16 h-16 rounded-2xl bg-brand-purple flex items-center justify-center text-3xl shrink-0"><FaShieldAlt /></div>
+          <div className="min-w-0">
+            <h1 className="font-orbitron text-4xl font-bold text-white">COMMAND CENTER</h1>
+            <p className="text-brand-silver">Welcome back, Admin. Pick a module, or search to jump straight to it.</p>
+          </div>
+          <div className="md:ml-auto relative w-full md:w-80">
+            <FaSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-brand-silver text-sm" />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search modules…"
+              className="w-full bg-[#1A1A1A] border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm text-white focus:border-brand-purple outline-none"
+            />
+          </div>
         </div>
 
-        <div className="space-y-12">
-            {/* CHANGED: Now mapping over visibleSections instead of adminSections */}
-            {visibleSections.map((section, idx) => (
-                <div key={idx} className="animate-in fade-in slide-in-from-bottom-4 duration-500" style={{ animationDelay: `${idx * 100}ms` }}>
-                    <h2 className="font-orbitron text-xl font-bold text-brand-purple mb-6 uppercase tracking-widest flex items-center gap-4">
-                        {section.category}
-                        <div className="h-[1px] bg-white/10 flex-grow"></div>
-                    </h2>
-                    
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                        {section.items.map((item) => (
-                            <Link href={item.href} key={item.title} className={`group p-6 rounded-xl border transition-all duration-300 relative overflow-hidden bg-[#1A1A1A] ${item.color}`}>
-                                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 group-hover:scale-150 transition-all duration-500">
-                                    <span className="text-6xl">{item.icon}</span>
-                                </div>
-                                
-                                <div className="relative z-10">
-                                    <div className="text-2xl mb-4 opacity-80 group-hover:opacity-100 transition-opacity">{item.icon}</div>
-                                    <h3 className="font-orbitron font-bold text-lg text-white mb-2 group-hover:text-brand-purple transition-colors">{item.title}</h3>
-                                    <p className="text-xs text-brand-silver leading-relaxed min-h-[40px]">{item.desc}</p>
-                                    
-                                    <div className="mt-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-all translate-y-2 group-hover:translate-y-0">
-                                        Access Module <FaArrowRight />
-                                    </div>
-                                </div>
-                            </Link>
-                        ))}
-                    </div>
+        {totalShown === 0 ? (
+          <div className="text-center py-24 border border-dashed border-white/10 rounded-xl text-brand-silver">
+            No modules match “{query}”.
+          </div>
+        ) : (
+          <div className="space-y-11">
+            {visible.map((section) => {
+              const a = ACCENT[section.accent];
+              return (
+                <div key={section.category}>
+                  <h2 className="font-orbitron text-sm font-bold text-brand-silver mb-5 uppercase tracking-[0.2em] flex items-center gap-4">
+                    {section.category}
+                    <span className="text-[11px] text-white/30">{section.items.length}</span>
+                    <div className="h-px bg-white/10 flex-grow" />
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {section.items.map((item) => (
+                      <Link
+                        key={item.title}
+                        href={item.href}
+                        className={`group bg-[#1A1A1A] border border-white/10 rounded-xl p-5 flex items-start gap-4 transition-all ${a.hover} hover:bg-white/[0.03]`}
+                      >
+                        <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-lg shrink-0 ${a.tile}`}>{item.icon}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className={`font-orbitron font-bold text-[15px] text-white transition-colors ${a.text}`}>{item.title}</h3>
+                            <FaArrowRight className="text-white/20 group-hover:text-white/60 group-hover:translate-x-0.5 transition-all text-xs shrink-0" />
+                          </div>
+                          <p className="text-xs text-brand-silver leading-relaxed mt-1">{item.desc}</p>
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
                 </div>
-            ))}
-        </div>
-
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -5,18 +5,26 @@ import Footer from "@/components/Footer";
 import { useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { toast } from "sonner"; // <--- IMPORT SONNER
+import Turnstile from "@/components/Turnstile";
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY && !captchaToken) {
+      toast.error("Please complete the verification challenge.");
+      setLoading(false);
+      return;
+    }
 
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/update-password`,
+        captchaToken: captchaToken || undefined,
       });
 
       if (error) throw error;
@@ -67,8 +75,10 @@ export default function ForgotPassword() {
                 />
             </div>
             
-            <button 
-                disabled={loading} 
+            <Turnstile onToken={setCaptchaToken} />
+
+            <button
+                disabled={loading}
                 className="w-full py-4 bg-rb-orange text-rb-orange-ink rounded font-orbitron font-bold uppercase tracking-widest hover:bg-rb-orange-deep transition-all shadow-[0_0_24px_-6px_rgba(255,90,31,0.6)] disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? "Sending..." : "Send Reset Link"}

@@ -14,6 +14,9 @@ import { notifyAdminOfNewMessage } from "./push-notify";
 import { getWatched } from "./watchlist";
 import { createGeminiProvider } from "./llm/providers/gemini";
 import { streamOpenAICompatReply } from "./llm/providers/openai-compatible";
+import { tryHighValueCapture } from "./high-value-flow";
+import { looksLikeBuildRequest } from "./build-brief-flow";
+import { looksLikeBudgetStatement } from "./high-value";
 import { buildProductContext, findRelevantProducts, toProductCards, type ProductCard } from "./product-knowledge";
 import { detectBuildIntent, buildQuoteContext, type BuildQuote } from "./build-recommender";
 import { tryHandleQuotationRequest } from "./quotation-flow";
@@ -213,6 +216,27 @@ export async function handleWebsiteMessage(
       return withProductsHeader([], null, staticStream(HANDOFF_ACK_MESSAGE));
     }
 
+    // A ₹2 lakh+ build, or the contact details we asked for in reply to one.
+    // Same placement as the WhatsApp path (orchestrator.ts): ahead of the menu
+    // fallback, so a typed-out mobile number isn't mistaken for a message with
+    // no intent, and ahead of the categoriser. The 14 Dec "budget Above ₹2
+    // lakh" visitor who got no reply at all is the reason this exists.
+    try {
+      const highValue = await tryHighValueCapture({
+        conversationId: conversation.id,
+        channel: "website",
+        customer: visitorId,
+        text,
+        looksLikeBuild: looksLikeBuildRequest(text) || looksLikeBudgetStatement(text),
+      });
+      if (highValue) {
+        await appendMessage(conversation.id, "assistant", highValue.text, "high-value");
+        return withProductsHeader([], null, staticStream(highValue.text));
+      }
+    } catch (err) {
+      console.error(`[chatbot:website] high-value capture failed: ${(err as Error).message}`);
+    }
+
     // Tiers 1 and 2 of the menu fallback, shared with the other channels (see
     // menu-trigger.ts). The widget renders the menu itself in React, so the
     // server's job here is only to say "open it" — hence the sentinel in the
@@ -339,12 +363,28 @@ export async function handleWebsiteMessage(
     // context on the customer's next message — never reinforces markdown/emoji
     // it was told not to use. See text-sanitizer.ts for why this backstop
     // exists at all.
-    const persist = (provider: string) => async (fullText: string) => {
-      const finalText = fullText
-        ? stripFormatting(fullText)
-        : "Sorry, I couldn't put a reply together — a team member will follow up shortly.";
-      await appendMessage(conversation.id, "assistant", finalText, provider);
-    };
+    // Set before deliberately cancelling the stream on a control sentinel:
+    // those paths write their own acknowledgement, and the cancelled stream
+    // now reports its partial text (see openai-compatible.ts cancel()), which
+    // would otherwise land "NEEDS_HUMAN" in the transcript.
+    let discardReply = false;
+
+    const persist =
+      (provider: string) => async (fullText: string, meta?: { partial?: boolean }) => {
+        if (discardReply) return;
+        const finalText = fullText
+          ? stripFormatting(fullText)
+          : "Sorry, I couldn't put a reply together — a team member will follow up shortly.";
+        // Tagged so a truncated reply is identifiable in the admin inbox and
+        // in the exports — it's what the visitor actually saw, but it may stop
+        // mid-sentence.
+        await appendMessage(
+          conversation.id,
+          "assistant",
+          finalText,
+          meta?.partial ? `${provider}:partial` : provider
+        );
+      };
 
     // Primary: the OpenAI-compatible endpoint, which streams natively — the
     // right default for this channel specifically, since a visitor watching
@@ -370,6 +410,7 @@ export async function handleWebsiteMessage(
         const { prefix, stream } = await peekStream(raw);
 
         if (modelWantsHuman(prefix)) {
+          discardReply = true;
           await stream.cancel().catch(() => {});
           const askedAboutAProduct = products.length === 0;
           const ack = askedAboutAProduct ? CONFIRM_ACK_MESSAGE : HANDOFF_ACK_MESSAGE;
@@ -391,6 +432,7 @@ export async function handleWebsiteMessage(
         }
 
         if (modelGaveUp(prefix)) {
+          discardReply = true;
           await stream.cancel().catch(() => {});
           const intro = menuIntro("model-gave-up", false);
           await appendMessage(conversation.id, "assistant", intro, "menu");

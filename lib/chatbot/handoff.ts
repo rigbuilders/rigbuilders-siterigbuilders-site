@@ -17,6 +17,17 @@ const HANDOFF_PATTERNS: RegExp[] = [
   /\breal person\b/i,
   /\brepresentative\b/i,
   /\bcustomer (service|support|care)\b/i,
+  // "someone from your team", "a member of the team", "one of your staff" —
+  // the noun the customer reaches for is usually the team, not "a human".
+  // Caught after 13 Dec, when "I'd like to talk to a member of the team" went
+  // to the model and came back as a generic acknowledgement. Note that moving
+  // the handoff check ahead of the categoriser (orchestrator.ts) did not fix
+  // that on its own: this phrasing matched no pattern here at all.
+  /\b(talk|speak|chat) (to|with) (a |an |the |)?(person|someone|somebody|member|team|staff|builder)\b/i,
+  /\b(member|someone|somebody|anyone) (of|from|in) (the|your|ur) (team|staff|shop|store)\b/i,
+  // Deliberately NOT /\byour (team|staff)\b/ — "can your team build me a pc
+  // under 1 lakh" is a lead for the questionnaire, and the handoff check runs
+  // first, so a pattern that broad would quietly stop capturing briefs.
   /\btalk to (a |an |)?(person|someone|somebody)\b/i,
   /\bspeak (to|with) (a |an |)?(person|someone|somebody)\b/i,
   /\bconnect me (to|with)\b/i,

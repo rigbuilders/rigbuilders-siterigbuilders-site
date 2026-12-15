@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
 import ResetPasswordEmail from "@/components/emails/ResetPasswordEmail";
+import { rateLimit, clientIp } from "@/lib/security/ratelimit";
+import { verifyTurnstile } from "@/lib/security/turnstile";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const supabaseAdmin = createClient(
@@ -17,7 +19,23 @@ const supabaseAdmin = createClient(
 
 export async function POST(req: Request) {
   try {
-    const { email } = await req.json();
+    const { email, turnstileToken } = await req.json();
+    const ip = clientIp(req);
+
+    // Bot guard: verify the Turnstile token (skipped if Turnstile isn't set up),
+    // and rate-limit reset emails per IP and per target address so the flow
+    // can't be abused to flood inboxes / burn the email quota.
+    if (!(await verifyTurnstile(turnstileToken, ip))) {
+      return NextResponse.json({ error: "Verification failed. Please try again." }, { status: 400 });
+    }
+    const [byIp, byEmail] = await Promise.all([
+      rateLimit(`fp:ip:${ip}`, 5, 600),
+      rateLimit(`fp:em:${(email || "").toLowerCase()}`, 3, 600),
+    ]);
+    if (!byIp.success || !byEmail.success) {
+      // Generic success-shaped message so we don't reveal anything; just stop sending.
+      return NextResponse.json({ msg: "Email sent" });
+    }
 
     // 1. Check if user exists (Optional, but good for UX)
     const { data: users, error: userError } = await supabaseAdmin.auth.admin.listUsers();

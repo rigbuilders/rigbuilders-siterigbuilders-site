@@ -289,7 +289,10 @@ function buildDocument(items: QuotationItem[], options: QuotationOptions) {
   // Totals rows — GST breakdown when requested, else a plain subtotal.
   const sumRow = (label: string, value: string, key: string) =>
     e(View, { key, style: styles.tRowSum }, e(Text, { style: styles.tSumLabel }, label), e(Text, { style: styles.tSumVal }, value));
-  const totalRows: any[] = [];
+  // ReturnType<typeof sumRow> rather than any[]: these are React elements from
+  // e(), and spelling the type out keeps eslint's no-explicit-any happy
+  // without pulling @react-pdf's element types in here.
+  const totalRows: ReturnType<typeof sumRow>[] = [];
   if (gst?.show) {
     totalRows.push(sumRow("Taxable value", money2(taxable), "tax"));
     if (gst.location === "punjab") {

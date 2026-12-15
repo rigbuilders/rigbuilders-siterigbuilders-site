@@ -155,3 +155,37 @@ export async function routeBuildRequest(params: {
 
   await dispatch(text);
 }
+
+/**
+ * A ₹2 lakh+ enquiry, with a way to reach the customer. Separate heading from
+ * the ordinary build alert on purpose: this one is worth interrupting someone
+ * for, and the contact details are the point of the message — whoever reads it
+ * should be able to call without opening the admin inbox first.
+ *
+ * See high-value.ts for why these are pulled out of the bot flow entirely.
+ */
+export async function routeHighValueLead(params: {
+  channel: string;
+  customer: string;
+  budget: string;
+  contact: { phone?: string; email?: string };
+  originalMessage: string;
+}): Promise<void> {
+  const reach = [
+    params.contact.phone ? `Phone: ${params.contact.phone}` : null,
+    params.contact.email ? `Email: ${params.contact.email}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const text =
+    `HIGH VALUE BUILD — CALL BACK\n` +
+    `Channel: ${params.channel}\n` +
+    `Customer: ${params.customer}\n` +
+    `Budget: ${params.budget}\n\n` +
+    `${reach || "No contact captured — reply in the admin inbox"}\n\n` +
+    `Their words: ${params.originalMessage}\n\n` +
+    `The bot has told them our team will contact them as soon as possible.`;
+
+  await dispatch(text);
+}

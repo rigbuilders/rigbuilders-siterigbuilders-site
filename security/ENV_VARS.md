@@ -67,7 +67,8 @@ switching vendor or model needs no code change.
 | `TELEGRAM_WEBHOOK_SECRET` | webhook/telegram | unset = no header check. **Set it.** Without it the reply endpoint is an open relay to your customers |
 | `ADMIN_EMAIL_ALERTS` | admin-alerts | `on`. Set to `off` once Telegram is covering every message and the handoff emails are just noise |
 | `QUOTE_ALERT_PHONES` | quote-routing | `917986553947,917814389247`. Comma-separated. Receives BOTH alert types — unmatched parts and completed build briefs. Only used when `QUOTE_ALERT_TEMPLATE` is also set — see below |
-| `EMAIL_WEBHOOK_SECRET` | webhook/email | unset = endpoint returns 403 to everything. Must match the `X-Webhook-Secret` header the local n8n workflow sends. **Set it** — this endpoint can send mail to customers |
+| `EMAIL_WEBHOOK_SECRET` | webhook/email | unset = endpoint returns 403 to everything. The secret shown once when creating the Hostinger Agentic Mail webhook — Hostinger sends it as `Authorization: Bearer <secret>`. **Set it**: this endpoint can send mail to customers |
+| `EMAIL_WEBHOOK_DEBUG` | webhook/email | `false`. `true` logs incoming headers and body and processes nothing — for inspecting a payload shape. Accepts unauthenticated requests by design, so turn it off again |
 | `DISTRIBUTOR_PHONES` | internal-contacts | `917986553947`. Comma-separated. **Messages from these numbers never reach the customer pipeline** — they're parsed as distributor quotes instead |
 | `APPROVER_PHONES` | internal-contacts | `917814389247`. Comma-separated. Also excluded from the customer pipeline; their "send" / "updated quotation" decides a sourcing request |
 | `QUOTE_ALERT_TEMPLATE` | quote-routing | unset = alerts go to Telegram only. WhatsApp cannot message an arbitrary number without an **approved Message Template**; set this to one with a single body parameter to turn the WhatsApp send on as well |
@@ -78,6 +79,28 @@ switching vendor or model needs no code change.
 This feature reuses `SUPABASE_SERVICE_ROLE_KEY` and `NEXT_PUBLIC_SUPABASE_URL` above (via
 `lib/supabaseAdmin.ts`) — no separate Supabase credentials needed. It writes to three new
 tables (`chatbot_users`, `chatbot_conversations`, `chatbot_messages`) in the same project.
+
+---
+
+## 🛡️ Bot protection (rate limiting + Turnstile)
+All optional and **fail-open**: with none of these set, the site behaves exactly as before —
+rate limiting is skipped and Turnstile verification is skipped. Add them to turn each layer on.
+
+| Variable | Used by | Default if unset |
+|---|---|---|
+| `UPSTASH_REDIS_REST_URL` | `lib/security/ratelimit.ts` (chatbot, forgot-password, payment/create, reviews) | rate limiting disabled (all requests allowed) |
+| `UPSTASH_REDIS_REST_TOKEN` | same | rate limiting disabled |
+| `TURNSTILE_SECRET_KEY` | `lib/security/turnstile.ts` (server verify on /api/auth/forgot-password) | Turnstile verification skipped |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | `components/Turnstile.tsx` (widget on signup/signin/forgot-password) | widget renders nothing; forms submit without a challenge |
+
+### Setup — three dashboards, ~10 minutes
+1. **Upstash (rate limiting).** Create a free Redis database at upstash.com → copy its **REST URL** and **REST token** into `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`. That alone activates the per-IP/visitor limits on the chatbot, password-reset, checkout and reviews endpoints.
+2. **Cloudflare Turnstile (CAPTCHA).** dash.cloudflare.com → Turnstile → add a site (widget mode "Managed", invisible is fine) → copy the **Site key** into `NEXT_PUBLIC_TURNSTILE_SITE_KEY` and the **Secret key** into `TURNSTILE_SECRET_KEY`. The widget then appears on signup/signin/forgot-password.
+3. **Supabase (enforce the CAPTCHA on auth).** Supabase → Authentication → **Bot and Abuse Protection** → enable CAPTCHA, provider **Turnstile**, and paste the **same Turnstile secret key**. This is what makes signup/login server-side reject a request whose `captchaToken` is missing or invalid (the pages already send it). Without this step the Turnstile widget shows but Supabase won't enforce it.
+
+### Edge layer (no code — do in the Vercel/Cloudflare dashboard)
+- **Vercel Firewall** (Project → Firewall): enable **Attack Challenge Mode** during an attack, and add rate-limit rules on `/api/*` for always-on coverage that doesn't depend on Upstash.
+- Or **proxy the domain through Cloudflare** for its bot management + a WAF in front of everything, independent of the app.
 
 ---
 

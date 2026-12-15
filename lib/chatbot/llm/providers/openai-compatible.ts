@@ -165,13 +165,16 @@ export function createOpenAICompatProvider(config: LlmApiConfig): LLMProvider {
  * matters on Vercel: a serverless function can freeze the instant its
  * response is considered fully sent, so persisting the full reply to Supabase
  * has to happen before `controller.close()`, not after.
+ *
+ * It is also called with `{ partial: true }` when the consumer cancels
+ * mid-stream — see cancel() below.
  */
 export async function streamOpenAICompatReply(
   config: LlmApiConfig,
   systemPrompt: string,
   history: ChatMessage[],
   userMessage: string,
-  onComplete: (fullText: string) => Promise<void>
+  onComplete: (fullText: string, meta?: { partial?: boolean }) => Promise<void>
 ): Promise<ReadableStream<Uint8Array>> {
   let response: Response;
   try {
@@ -215,6 +218,11 @@ export async function streamOpenAICompatReply(
   // `done` and the reply never arrives. [DONE] is terminal; act on it.
   let sawDone = false;
 
+  // Guards against onComplete running twice — finish() can be reached from
+  // both the `done` branch and the [DONE] branch of the same pull, and
+  // cancel() may fire afterwards.
+  let completed = false;
+
   async function finish(controller: ReadableStreamDefaultController<Uint8Array>) {
     const finalText = stripReasoning(fullText).trim();
 
@@ -236,6 +244,7 @@ export async function streamOpenAICompatReply(
     }
 
     try {
+      completed = true;
       await onComplete(finalText);
     } catch (err) {
       console.error(`[chatbot:llm-stream] onComplete failed: ${(err as Error).message}`);
@@ -289,8 +298,29 @@ export async function streamOpenAICompatReply(
     },
     async cancel() {
       // Visitor closed the tab/widget mid-stream — stop pulling upstream.
-      // Best-effort only; we don't persist a partial reply in this case.
       await upstreamReader.cancel().catch(() => {});
+
+      // Persist whatever had arrived. This used to be a deliberate no-op,
+      // which is how website conversations ended up with a customer question
+      // and no assistant row at all (14 Dec "budget Above ₹2 lakh", 7 Dec
+      // "around 1lakh"): the visitor read the reply on screen, closed the
+      // tab, and nothing was ever written. Worse than the missing audit
+      // trail, the next message replayed a history where we appeared never to
+      // have answered, so the model answered the old question again.
+      //
+      // The caller decides what to do with a partial — the sentinel paths in
+      // website-stream.ts cancel on purpose and drop it.
+      if (!completed) {
+        completed = true;
+        const partialText = stripReasoning(fullText).trim();
+        if (partialText) {
+          try {
+            await onComplete(partialText, { partial: true });
+          } catch (err) {
+            console.error(`[chatbot:llm-stream] partial persist failed: ${(err as Error).message}`);
+          }
+        }
+      }
     },
   });
 }

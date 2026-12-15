@@ -4,7 +4,6 @@ import {
   findOrCreateActiveConversation,
   findOrCreateUser,
   getRecentHistory,
-  updateConversationStatus,
 } from "./conversation-store";
 import { isExcluded } from "./exclusions";
 import { findRelevantProducts, buildProductContext, findMentionedProduct } from "./product-knowledge";
@@ -24,12 +23,27 @@ import {
   setMenuState,
   type MenuState,
 } from "./menu-state";
-import { menuIntro, modelGaveUp, modelWantsHuman, preLlmMenuTrigger, type MenuTriggerReason } from "./menu-trigger";
+import {
+  looksAutomated,
+  menuIntro,
+  modelGaveUp,
+  modelWantsHuman,
+  preLlmMenuTrigger,
+  type MenuTriggerReason,
+} from "./menu-trigger";
 import { notifyTelegramEscalation } from "./telegram";
 import { getProductDetail } from "./menu-data";
 import { IMAGE_ACK_MESSAGE, buildImageContext, describeImage } from "./vision";
-import { answerBrief, isBriefInProgress, looksLikeBuildRequest, startBrief } from "./build-brief-flow";
+import {
+  answerBrief,
+  isBriefInProgress,
+  looksLikeBuildRequest,
+  parseBriefReplyId,
+  startBrief,
+} from "./build-brief-flow";
 import { applyCategory } from "./category-actions";
+import { tryHighValueCapture } from "./high-value-flow";
+import { looksLikeBudgetStatement } from "./high-value";
 import type { MediaType, NormalizedMessage, ReplyMeta } from "./types";
 
 const SITE_URL = "https://www.rigbuilders.in";
@@ -318,6 +332,25 @@ export async function handleMessage(
     return null; // this number is permanently opted out of auto-replies
   }
 
+  // The sender is another company's auto-responder. Stay silent.
+  //
+  // On 15 Oct an Amazon notification number and this assistant traded 32
+  // messages: it said it couldn't understand our response, we explained we
+  // don't handle Amazon orders, it said it couldn't understand our response.
+  // Every turn was a paid model call. redbus did the same on a smaller scale.
+  // The inbound message is already stored above, so it's still visible in the
+  // admin inbox — we just don't answer it.
+  //
+  // Placed after the exclusion check (so a human on an opted-out number is
+  // still handled by the same single rule) and before everything that costs
+  // money or sends anything.
+  if (looksAutomated(msg.text)) {
+    console.log(
+      `[chatbot:orchestrator] automated sender detected on ${msg.channel} ${msg.externalUserId} — staying silent`
+    );
+    return null;
+  }
+
   // A tap on a menu button or list row. Handled entirely without the model:
   // a selection has one unambiguous meaning, so paying for a call to restate
   // it is waste. May still hand back to the assistant (the "not sure" rows and
@@ -325,6 +358,28 @@ export async function handleMessage(
   // the rest of this function.
   let effectiveText = msg.text;
   if (msg.replyId) {
+    // Brief answers come back as `brief::<key>::<option>` and must be routed
+    // to the questionnaire, NOT the menu engine. Without this check the menu
+    // decoder sees node id "brief", doesn't recognise it, calls the tap stale
+    // and re-renders the root menu — which is exactly what was happening
+    // after every single answer, bouncing customers back to the start.
+    const briefTap = parseBriefReplyId(msg.replyId);
+    if (briefTap) {
+      // Store the label the customer saw ("No preference") rather than the
+      // internal id ("any") — this brief is read by whoever builds the quote,
+      // and ids mean nothing to them. The adapter puts the tapped title in
+      // the message text as "[Customer selected: X]".
+      const selected = msg.text.match(/\[Customer selected:\s*(.+?)\]/i)?.[1]?.trim();
+      const step = await answerBrief(conversation.id, selected || briefTap.optionId, {
+        channel: msg.channel,
+        customer: msg.externalUserId,
+      });
+      if (step) {
+        await appendMessage(conversation.id, "assistant", step.text, "build-brief");
+        return { text: step.text, menu: step.menu };
+      }
+    }
+
     const tap = await handleMenuTap(msg.replyId, conversation.id);
     if (tap.kind === "reply") return tap.reply;
     effectiveText = tap.question;
@@ -363,6 +418,31 @@ export async function handleMessage(
     }
   }
 
+  // A ₹2 lakh+ build, or the contact details we asked for in reply to one.
+  // Runs ahead of the menu fallback and the categoriser because a bare
+  // "9876543210" would otherwise be read as an unreadable message or filed as
+  // "other" — and ahead of the questionnaire because at this budget we're not
+  // going to quote automatically anyway. See high-value.ts.
+  try {
+    const highValue = await tryHighValueCapture({
+      conversationId: conversation.id,
+      channel: msg.channel,
+      customer: msg.externalUserId,
+      text: effectiveText,
+      looksLikeBuild:
+        looksLikeBuildRequest(effectiveText) || looksLikeBudgetStatement(effectiveText),
+    });
+    if (highValue) {
+      await clearMenuState(conversation.id);
+      await appendMessage(conversation.id, "assistant", highValue.text, "high-value");
+      return { text: highValue.text };
+    }
+  } catch (err) {
+    // A failure here must not swallow the message — fall through to normal
+    // handling rather than leaving a high-budget customer with silence.
+    console.error(`[chatbot:orchestrator] high-value capture failed: ${(err as Error).message}`);
+  }
+
   // Tiers 1 and 2 — both free, both before any model call. A greeting has
   // nothing to answer, and a sticker or reaction is something we already know
   // we couldn't read, so sending either to the model costs money and produces
@@ -386,31 +466,6 @@ export async function handleMessage(
     if (menuReply) return menuReply;
     // No renderable menu (misconfigured tree) — fall through to the assistant
     // rather than going silent.
-  }
-
-  // What is this message actually about? Runs on every channel — WhatsApp
-  // today, Messenger and Instagram the moment their webhooks go live, with
-  // no per-channel work needed.
-  //
-  // Placed after the menu tiers (a tapped option needs no classifying) and
-  // before the handoff keywords, so a donation request gets its considered
-  // answer rather than tripping a keyword on its way past.
-  if (!msg.replyId) {
-    try {
-      const outcome = await applyCategory({
-        text: effectiveText,
-        channel: msg.channel,
-        externalUserId: msg.externalUserId,
-        conversationId: conversation.id,
-      });
-      if (outcome.handled) {
-        // A silent category (spam) returns handled with no reply — returning
-        // null here is what makes the bot genuinely say nothing.
-        return outcome.reply ? { text: outcome.reply } : null;
-      }
-    } catch (err) {
-      console.error(`[chatbot:orchestrator] categorisation failed: ${(err as Error).message}`);
-    }
   }
 
   // Customer explicitly asked for a human — pause the bot on this
@@ -437,6 +492,29 @@ export async function handleMessage(
       message: effectiveText,
     });
     return { text: HANDOFF_ACK_MESSAGE };
+  }
+
+  // What this message is about. Runs on every channel, and deliberately AFTER
+  // the handoff check: "I'd like to talk to a member of the team" was being
+  // classified as "other" and answered with a generic acknowledgement — no
+  // handoff, no alert, no bot pause. An explicit request for a person beats a
+  // classifier's opinion about the topic.
+  if (!msg.replyId) {
+    try {
+      const outcome = await applyCategory({
+        text: effectiveText,
+        channel: msg.channel,
+        externalUserId: msg.externalUserId,
+        conversationId: conversation.id,
+      });
+      if (outcome.handled) {
+        // A silent category (spam) returns handled with no reply — returning
+        // null here is what makes the bot genuinely say nothing.
+        return outcome.reply ? { text: outcome.reply } : null;
+      }
+    } catch (err) {
+      console.error(`[chatbot:orchestrator] categorisation failed: ${(err as Error).message}`);
+    }
   }
 
   // Multi-product quotation request ("quote me a 7800X3D, an RTX 5060, and

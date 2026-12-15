@@ -103,15 +103,16 @@ export default function ProcurementPage() {
     const item = items.find(i => i.id === itemId);
     if (!item) return;
 
-    const serial = serialInput[itemId];
-    if (!serial) return alert("Serial Number is MANDATORY for warranty tracking.");
+    // Serial number is OPTIONAL — stored for warranty tracking if entered, but
+    // never blocks marking an item received.
+    const serial = (serialInput[itemId] || "").trim();
 
     // 1. Update status
     const { error } = await supabase
       .from('procurement_items')
-      .update({ 
+      .update({
         status: 'received',
-        serial_number: serial
+        serial_number: serial || null
       })
       .eq('id', itemId);
 
@@ -149,6 +150,16 @@ export default function ProcurementPage() {
     fetchItems();
   };
 
+  // Force a whole order to the Build Station even if some parts are still
+  // pending/in-transit — the manual override for "navigate to the next stage".
+  const forceOrderToBuild = async (orderId: string, displayId: string) => {
+    if (!confirm(`Send ${displayId} to the Build Station now, with any outstanding parts still pending?`)) return;
+    const { error } = await supabase.from('orders').update({ status: 'procurement' }).eq('id', orderId);
+    if (error) { alert(error.message); return; }
+    alert(`${displayId} sent to Build Station.`);
+    fetchItems();
+  };
+
   if (loading) return <div className="min-h-screen bg-[#121212] text-white flex items-center justify-center">Loading Operations...</div>;
 
   const pendingItems = items.filter(i => i.status === 'pending');
@@ -161,7 +172,26 @@ export default function ProcurementPage() {
       <div className="pt-32 px-4 max-w-7xl mx-auto">
         
         <h1 className="font-orbitron text-3xl font-bold text-brand-purple mb-2">PROCUREMENT BOARD</h1>
-        <p className="text-brand-silver mb-8">Manage supply chain for active orders.</p>
+        <p className="text-brand-silver mb-6">Manage supply chain for active orders.</p>
+
+        {(() => {
+          const open = items.filter(i => i.order_id && (i.status === 'pending' || i.status === 'ordered'));
+          const byOrder = Array.from(new Map(open.map(i => [i.order_id, i])).values());
+          if (byOrder.length === 0) return null;
+          return (
+            <div className="bg-[#1A1A1A] border border-white/10 rounded-xl p-4 mb-6">
+              <p className="text-[11px] uppercase tracking-wider text-brand-silver font-bold mb-3">Force an order to Build (skips remaining parts)</p>
+              <div className="flex flex-wrap gap-2">
+                {byOrder.map((i: any) => (
+                  <button key={i.order_id} onClick={() => forceOrderToBuild(i.order_id, i.orders?.display_id || 'this order')}
+                    className="text-xs font-bold border border-white/15 text-gray-300 hover:bg-white hover:text-black px-3 py-1.5 rounded transition-colors">
+                    {i.orders?.display_id || 'Order'} → Build →
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
@@ -244,8 +274,8 @@ export default function ProcurementPage() {
                         <div className="space-y-2">
                              <div className="relative">
                                 <FaBarcode className="absolute left-3 top-2.5 text-brand-silver text-xs" />
-                                <input 
-                                    placeholder="Scan Serial Number" 
+                                <input
+                                    placeholder="Serial number (optional)"
                                     className="w-full bg-[#121212] border border-brand-purple/50 rounded p-2 pl-8 text-xs focus:bg-brand-purple/10 transition-colors text-white"
                                     onChange={e => setSerialInput({...serialInput, [item.id]: e.target.value})}
                                 />

@@ -51,7 +51,27 @@ const NO_INTENT = new Set([
   "hi there", "hello there", "hey there",
   "menu", "start", "help", "options", "test", "ok", "okay", "k",
   "?", "??", "???", "...",
+
+  // Hinglish and mistyped openers. A customer who opened with "Hi lo" on
+  // 8 Dec was classified as "other" and answered with a generic line instead
+  // of being greeted and shown the menu. These are the forms that actually
+  // turned up in the transcripts, plus the near neighbours of each.
+  "hi lo", "hilo", "hey lo", "halo", "hallo", "hlw", "hlo ji",
+  "haan", "haanji", "haan ji", "han ji", "ji", "ha",
+  "kya hal hai", "kaise ho", "kaisa hai", "sat sri akal", "ram ram",
+  "aap kaise ho", "hello bhai", "hi bhai",
+  "yes", "yeah", "yep", "hmm", "hm", "oh", "achha", "acha", "thik hai",
 ]);
+
+/**
+ * Trailing politeness that carries no meaning of its own. Stripped before the
+ * NO_INTENT lookup so "hello ji", "hi sir" and "namaste bhai" land on the
+ * same entry as the bare greeting instead of needing one entry each.
+ *
+ * Only ever removed from the END of a message, and only for this lookup —
+ * "sir can you quote me a 5070" keeps every word on its way to the model.
+ */
+const TRAILING_HONORIFICS = /\s+(ji|sir|madam|mam|maam|bhai|bro|boss|dear)$/i;
 
 /**
  * Placeholder text the adapters produce for content we couldn't read. These
@@ -74,6 +94,42 @@ const UNREADABLE_MARKERS = [
 ];
 
 export type MenuTriggerReason = "no-intent" | "unreadable" | "model-gave-up";
+
+/**
+ * Phrases that only ever appear in another company's automated reply.
+ *
+ * An Amazon auto-responder and this assistant exchanged 32 messages in one
+ * sitting — each a paid model call, each politely explaining that Rig
+ * Builders doesn't handle Amazon orders, to a machine that cannot read. A
+ * redbus auto-reply did the same. Two bots will do this until someone
+ * notices, so one of them has to stop.
+ *
+ * Matched loosely on purpose: a false positive means a human gets silence on
+ * one message and writes again, which is cheap. A false negative is an
+ * unbounded loop.
+ */
+const AUTOMATED_SENDER = [
+  /reply with stop if you don'?t want to receive/i,
+  /\bunsubscribe\b/i,
+  /this is an automated (message|response|reply)/i,
+  /do not reply to this (message|email)/i,
+  /we are unable to understand your response/i,
+  /raise your concern via the help section/i,
+  /for details about your .{0,40} orders, visit/i,
+  /\byou have received this message because\b/i,
+  /^\s*your otp\b/i,
+];
+
+/**
+ * True when the sender is another system, not a person.
+ *
+ * Deliberately separate from the menu tiers: the right response here is
+ * nothing at all. Showing a menu to a machine is as pointless as answering
+ * it, and still costs a send.
+ */
+export function looksAutomated(text: string): boolean {
+  return AUTOMATED_SENDER.some((pattern) => pattern.test(text));
+}
 
 /** Normalises for comparison: lowercase, trimmed, trailing punctuation removed. */
 function normalise(text: string): string {
@@ -99,7 +155,11 @@ export function preLlmMenuTrigger(text: string): MenuTriggerReason | null {
   const normalised = normalise(raw);
 
   if (!normalised || !withoutEmoji(normalised)) return "no-intent";
-  if (NO_INTENT.has(normalised)) return "no-intent";
+
+  // Check the message both as it arrived and with a trailing honorific
+  // removed, so "hello ji" needs no entry of its own.
+  const bare = normalised.replace(TRAILING_HONORIFICS, "").trim();
+  if (NO_INTENT.has(normalised) || (bare && NO_INTENT.has(bare))) return "no-intent";
 
   // A bracketed placeholder is always one of ours — real customer text very
   // rarely arrives wrapped in square brackets.

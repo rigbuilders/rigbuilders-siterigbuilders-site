@@ -50,6 +50,22 @@ next-env.d.ts
 # chatbot eval harness — generated artifacts, not source (see
 # scripts/chatbot-eval/README.md)
 /scripts/chatbot-eval/test-cases.json
+
+# Exported customer conversations. Real names, phone numbers and addresses
+# have all appeared in these threads — this must never reach GitHub.
+# See docs/CHATBOT_ARCHITECTURE.md for how to generate them.
+/chat-exports
+
+# Firebase service account private keys. These can send notifications and
+# reach other Firebase services on the project, so they belong in a Vercel
+# environment variable and nowhere else. Firebase names the downloaded file
+# after the project, so match the shapes rather than one filename.
+# NOTE: google-services.json is NOT secret and is deliberately not listed —
+# it belongs in the Android repo, committed. See docs/ANDROID_APP_HANDOFF.md §4.1a.
+*serviceAccountKey*.json
+*-firebase-adminsdk-*.json
+firebase-adminsdk-*.json
+/secrets
 /scripts/chatbot-eval/results.jsonl
 /scripts/chatbot-eval/report.json
 /scripts/chatbot-eval/report.md

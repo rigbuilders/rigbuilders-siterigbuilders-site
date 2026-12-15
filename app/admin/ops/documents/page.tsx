@@ -520,14 +520,14 @@ export default function DocumentsPage() {
                                 </span>
                             )}
 
-                            {/* DISPATCH BUTTON */}
-                            {/* Shows if: 1. Invoice Exists, 2. Not yet shipped */}
-                            {selectedOrder.invoice_no && selectedOrder.status !== 'shipped' && (
+                            {/* DISPATCH BUTTON — available any time the order isn't shipped yet
+                                (invoice no longer required; AWB is optional in markShipped). */}
+                            {selectedOrder.status !== 'shipped' && (
                                 <button
                                     onClick={() => markShipped(selectedOrder)}
                                     className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded text-sm font-bold flex items-center gap-2"
                                 >
-                                    <FaTruck /> Dispatch
+                                    <FaTruck /> Mark shipped
                                 </button>
                             )}
 

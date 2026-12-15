@@ -5,21 +5,28 @@ import Footer from "@/components/Footer";
 import { useState } from "react";
 import { toast } from "sonner";
 import Link from "next/link";
+import Turnstile from "@/components/Turnstile";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY && !captchaToken) {
+      toast.error("Please complete the verification challenge.");
+      setLoading(false);
+      return;
+    }
 
     try {
       // CALL OUR CUSTOM API instead of supabase.auth.reset...
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, turnstileToken: captchaToken }),
       });
 
       const data = await res.json();
@@ -59,7 +66,9 @@ export default function ForgotPasswordPage() {
                 placeholder="you@example.com"
               />
             </div>
-            <button 
+            <Turnstile onToken={setCaptchaToken} />
+
+            <button
               disabled={loading}
               className="w-full py-3 bg-rb-orange hover:bg-rb-orange-deep text-rb-orange-ink font-bold rounded uppercase tracking-widest transition-all disabled:opacity-50"
             >

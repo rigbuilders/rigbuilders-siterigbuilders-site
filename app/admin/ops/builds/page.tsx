@@ -62,6 +62,25 @@ export default function BuildStationPage() {
      fetchReadyOrders();
   };
 
+  // --- MANUAL STAGE ADVANCE (override any gate) ---
+  // The pipeline order. 'payment_received' is treated the same as 'processing'.
+  const STAGE_ORDER = ['processing', 'procurement', 'assembly', 'ready_to_ship', 'shipped', 'delivered'];
+  const nextStage = (s: string) => {
+    const norm = s === 'payment_received' ? 'processing' : s;
+    const i = STAGE_ORDER.indexOf(norm);
+    return i >= 0 && i < STAGE_ORDER.length - 1 ? STAGE_ORDER[i + 1] : null;
+  };
+  const advanceStage = async (order: any) => {
+    const nxt = nextStage(order.status);
+    if (!nxt) { alert("This order is already at the final stage."); return; }
+    if (!confirm(`Move ${order.display_id} to "${nxt.replace(/_/g, " ")}"?`)) return;
+    const patch: any = { status: nxt };
+    // Mint a build ID the first time it enters assembly, mirroring startBuild.
+    if (nxt === 'assembly' && !order.build_id) patch.build_id = `BLD-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+    await supabase.from('orders').update(patch).eq('id', order.id);
+    fetchReadyOrders();
+  };
+
   if (loading) return <div className="min-h-screen bg-[#121212] text-white flex items-center justify-center">Loading Station...</div>;
 
   return (
@@ -118,12 +137,21 @@ export default function BuildStationPage() {
                                 </div>
                             </div>
                             
-                            {/* Status Indicator for Pending Parts */}
-                            <div className="text-right">
+                            {/* Status + manual stage advance (override any gate) */}
+                            <div className="text-right flex flex-col items-end gap-2">
                                 {!allPartsReceived && !isAssemblyStarted && (
-                                    <span className="text-[10px] text-yellow-500 font-bold border border-yellow-500/30 px-2 py-1 rounded animate-pulse">
-                                        WAITING FOR PARTS
+                                    <span className="text-[10px] text-yellow-500 font-bold border border-yellow-500/30 px-2 py-1 rounded">
+                                        PARTS PENDING
                                     </span>
+                                )}
+                                {nextStage(order.status) && (
+                                    <button
+                                        onClick={() => advanceStage(order)}
+                                        className="text-[11px] font-bold uppercase tracking-wider border border-white/20 text-gray-300 hover:bg-white hover:text-black px-3 py-1.5 rounded transition-colors"
+                                        title="Move this order to the next stage without waiting for gates"
+                                    >
+                                        Advance to {nextStage(order.status)!.replace(/_/g, " ")} →
+                                    </button>
                                 )}
                             </div>
                         </div>
@@ -150,13 +178,11 @@ export default function BuildStationPage() {
                                 {isBuild ? (
                                     <>
                                         {!isAssemblyStarted ? (
-                                            <button 
-                                                onClick={() => startBuild(order.id)} 
-                                                // Optional: Disable button if parts aren't here yet
-                                                disabled={!allPartsReceived}
-                                                className="w-full py-4 bg-brand-purple hover:bg-white hover:text-black text-white font-orbitron font-bold uppercase tracking-widest rounded transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                                            <button
+                                                onClick={() => startBuild(order.id)}
+                                                className="w-full py-4 bg-brand-purple hover:bg-white hover:text-black text-white font-orbitron font-bold uppercase tracking-widest rounded transition-all"
                                             >
-                                                {allPartsReceived ? "Start Assembly & Generate ID" : "Waiting for Procurement"}
+                                                Start Assembly &amp; Generate ID
                                             </button>
                                         ) : (
                                             <div className="space-y-4">
@@ -170,7 +196,7 @@ export default function BuildStationPage() {
                                                         </label>
                                                     ))}
                                                 </div>
-                                                <button onClick={() => finishBuild(order.id)} disabled={!Object.values(qcStatus).every(Boolean)} className="w-full py-3 mt-4 bg-green-500 hover:bg-white hover:text-black text-black font-orbitron font-bold uppercase rounded disabled:opacity-20">Finish Build</button>
+                                                <button onClick={() => finishBuild(order.id)} className="w-full py-3 mt-4 bg-green-500 hover:bg-white hover:text-black text-black font-orbitron font-bold uppercase rounded">Finish Build</button>
                                             </div>
                                         )}
                                     </>
@@ -178,13 +204,12 @@ export default function BuildStationPage() {
                                     <div className="bg-blue-500/10 border border-blue-500/30 p-4 rounded-xl text-center">
                                         <FaBoxOpen className="mx-auto text-3xl text-blue-400 mb-2" />
                                         <h3 className="text-blue-400 font-bold uppercase mb-4">Direct Packing</h3>
-                                        <p className="text-xs text-brand-silver mb-6">Verify serial numbers match the items in the box before sealing.</p>
-                                        <button 
-                                            onClick={() => packAndShip(order.id)} 
-                                            disabled={!allPartsReceived}
-                                            className="w-full py-3 bg-blue-500 hover:bg-white hover:text-black text-white font-orbitron font-bold uppercase tracking-widest rounded transition-all disabled:opacity-50"
+                                        <p className="text-xs text-brand-silver mb-6">Serial numbers are optional — verify the items in the box before sealing.</p>
+                                        <button
+                                            onClick={() => packAndShip(order.id)}
+                                            className="w-full py-3 bg-blue-500 hover:bg-white hover:text-black text-white font-orbitron font-bold uppercase tracking-widest rounded transition-all"
                                         >
-                                             {allPartsReceived ? "Confirm Packed & Ready" : "Waiting for Parts"}
+                                             Confirm Packed &amp; Ready
                                         </button>
                                     </div>
                                 )}

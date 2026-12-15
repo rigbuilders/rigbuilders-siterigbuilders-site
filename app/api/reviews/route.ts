@@ -1,9 +1,17 @@
 import { NextResponse } from 'next/server';
+import { rateLimit, clientIp } from '@/lib/security/ratelimit';
 
 // FIX: This forces Next.js to fetch fresh data every time and stops aggressive caching!
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: Request) {
+  // Light per-IP cap: each call hits the paid Google Places API, so stop a bot
+  // from running up the bill by hammering this endpoint.
+  const limited = await rateLimit(`rev:ip:${clientIp(request)}`, 30, 60);
+  if (!limited.success) {
+    return NextResponse.json({ error: 'Too many requests.' }, { status: 429 });
+  }
+
   const placeId = process.env.NEXT_PUBLIC_GOOGLE_PLACE_ID;
   const apiKey = process.env.GOOGLE_PLACES_API_KEY;
 

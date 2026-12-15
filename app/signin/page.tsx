@@ -8,21 +8,29 @@ import { FaEye, FaEyeSlash } from "react-icons/fa";
 import { supabase } from "@/lib/supabaseClient";
 import { toast } from "sonner";
 import AuthLayout, { authInput, authLabel } from "@/components/auth/AuthLayout";
+import Turnstile from "@/components/Turnstile";
 
 export default function SignInPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
 
   const [formData, setFormData] = useState({ email: "", password: "" });
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY && !captchaToken) {
+      toast.error("Please complete the verification challenge.");
+      setLoading(false);
+      return;
+    }
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: formData.email,
         password: formData.password,
+        options: { captchaToken: captchaToken || undefined },
       });
       if (error) throw error;
       if (data.user) {
@@ -109,6 +117,8 @@ export default function SignInPage() {
             </button>
           </div>
         </div>
+
+        <Turnstile onToken={setCaptchaToken} />
 
         <button
           type="submit"

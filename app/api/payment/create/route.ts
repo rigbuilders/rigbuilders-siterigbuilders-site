@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import Razorpay from "razorpay";
 import { createClient } from "@supabase/supabase-js";
 import { computeCartTotals, splitPayment, PricingError } from "@/lib/pricing";
+import { rateLimit, clientIp } from "@/lib/security/ratelimit";
 
 // Admin client (server-only) used to read authoritative product prices.
 const supabaseAdmin = createClient(
@@ -12,6 +13,13 @@ const supabaseAdmin = createClient(
 
 export async function POST(request: Request) {
   try {
+    // Throttle order-creation per IP so a bot can't spam Razorpay order objects.
+    const ip = clientIp(request);
+    const limited = await rateLimit(`pay:ip:${ip}`, 15, 60);
+    if (!limited.success) {
+      return NextResponse.json({ error: "Too many attempts. Please wait a minute and try again." }, { status: 429 });
+    }
+
     const razorpay = new Razorpay({
       key_id: process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "",
       key_secret: process.env.RAZORPAY_KEY_SECRET || "",

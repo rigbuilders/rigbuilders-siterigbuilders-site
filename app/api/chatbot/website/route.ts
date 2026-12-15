@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { handleWebsiteMessage } from "@/lib/chatbot/website-stream";
+import { rateLimit, clientIp, tooMany } from "@/lib/security/ratelimit";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,18 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
   if (message.length > MAX_MESSAGE_LENGTH) {
     return new Response(`Message too long (max ${MAX_MESSAGE_LENGTH} characters)`, { status: 400 });
+  }
+
+  // Abuse / cost guard: this endpoint is public and spends LLM tokens, so cap it
+  // both per visitor and per IP (a bot can rotate visitorIds, not its IP easily).
+  // ~20 msgs/min per visitor, ~40/min per IP. No-op until Upstash is configured.
+  const ip = clientIp(request);
+  const [byVisitor, byIp] = await Promise.all([
+    rateLimit(`chat:v:${visitorId}`, 20, 60),
+    rateLimit(`chat:ip:${ip}`, 40, 60),
+  ]);
+  if (!byVisitor.success || !byIp.success) {
+    return tooMany("You're sending messages too quickly. Please wait a moment.");
   }
 
   const stream = await handleWebsiteMessage(visitorId, message);

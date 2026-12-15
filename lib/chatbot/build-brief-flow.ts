@@ -1,6 +1,8 @@
-import { advanceBrief, clearBrief, describeBrief, getBrief, recordAnswer } from "./build-brief";
+import { advanceBrief, clearBrief, describeBrief, getBrief, recordAnswer, setBrief } from "./build-brief";
 import { getActiveQuestions, type BuildQuestion } from "./build-questions";
 import { routeBuildRequest } from "./quote-routing";
+import { beginHighValueCapture } from "./high-value-flow";
+import { isHighValueBudget } from "./high-value";
 import type { MenuRender } from "./whatsapp-menu";
 
 /**
@@ -21,7 +23,14 @@ const BUILD_REQUEST = [
   /\bcustom (pc|build|rig)\b/i,
   /\b(gaming|editing|streaming|workstation|office) (pc|rig|system|setup|build)\b/i,
   /\b(pc|rig|system|setup) (for|under|within|around)\b/i,
-  /\bneed a (pc|rig|computer|system)\b/i,
+  // "build" belongs in this list as a noun, not just a verb: "i need a build
+  // above 2 lakhs" matched nothing here, because /build (me|a|my)/ wants a
+  // verb and /need a (pc|rig|...)/ didn't list it. That was the headline
+  // example for the high-value path and it fell straight through to the model.
+  /\bneed a (pc|rig|computer|system|build|setup)\b/i,
+  // "build" and "rig" only — not "pc" or "setup", which would turn "looking
+  // for a pc case" into a questionnaire instead of a catalogue lookup.
+  /\b(want|looking for) (a |an |)(new |)(build|rig)\b/i,
   /\bwant to build\b/i,
   /\brecommend (a|me a) (pc|build|rig)\b/i,
   /\bsuggest (a|me a) (pc|build|rig)\b/i,
@@ -136,13 +145,39 @@ export async function answerBrief(
 
   const progress = await recordAnswer(conversationId, pendingKey, value);
 
+  // The budget answer takes it out of questionnaire territory. "Above ₹2 lakh"
+  // is a tapped label, not a build-request phrase, so the detector in the
+  // orchestrator can't see it — this is the only place that can. Stop asking
+  // the remaining questions and get a person onto it instead; see
+  // high-value.ts for why.
+  if (pendingKey === "budget" && isHighValueBudget(value)) {
+    // Retire the pending marker first, so isBriefInProgress() stops claiming
+    // the next message. Without this the customer's phone number would be
+    // filed as an answer to the processor question.
+    const { [PENDING_KEY]: _retired, ...rest } = progress.brief;
+    void _retired;
+    await setBrief(conversationId, rest);
+
+    const step = await beginHighValueCapture({
+      conversationId,
+      channel: context.channel,
+      customer: context.customer,
+      budget: value,
+      originalMessage: value,
+    });
+    return { text: step.text, complete: step.resolved };
+  }
+
   if (!progress.question) {
     return completeBrief(conversationId, value, context);
   }
 
   await recordAnswer(conversationId, PENDING_KEY, progress.question.briefKey);
-  // -1 because the pending marker inflates the answered count by one.
-  return renderQuestion(progress.question, Math.max(0, progress.answered - 1), progress.total);
+  // No adjustment: `answered` counts only keys that belong to a real question
+  // (see build-brief.ts), so the PENDING_KEY marker never inflates it. The
+  // -1 that used to be here made the counter stall — budget and processor
+  // both showed "(3 of 6)" in the 8 Dec conversations.
+  return renderQuestion(progress.question, progress.answered, progress.total);
 }
 
 /** Every question answered — hand the lead to the builds number and say so. */

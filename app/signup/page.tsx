@@ -1,19 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FcGoogle } from "react-icons/fc";
 import { FaEye, FaEyeSlash } from "react-icons/fa";
 import { supabase } from "@/lib/supabaseClient";
 import { toast } from "sonner";
 import AuthLayout, { authInput, authLabel } from "@/components/auth/AuthLayout";
+import Turnstile from "@/components/Turnstile";
 
 export default function SignUpPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const honeypot = useRef("");                 // bots fill hidden fields; humans don't
+  const mountedAt = useRef(Date.now());        // instant submits = bots
 
   const [formData, setFormData] = useState({
     username: "",
@@ -27,6 +31,20 @@ export default function SignUpPage() {
     e.preventDefault();
     setLoading(true);
 
+    // Honeypot tripped → silently stop (pretend success, don't tip off the bot).
+    if (honeypot.current) { setLoading(false); return; }
+    // Submitted within 2s of load → almost certainly automated.
+    if (Date.now() - mountedAt.current < 2000) {
+      toast.error("Please wait a moment and try again.");
+      setLoading(false);
+      return;
+    }
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY && !captchaToken) {
+      toast.error("Please complete the verification challenge.");
+      setLoading(false);
+      return;
+    }
+
     if (formData.password !== formData.confirmPassword) {
       toast.error("Password Mismatch", { description: "The passwords you entered do not match." });
       setLoading(false);
@@ -37,7 +55,7 @@ export default function SignUpPage() {
       const { data, error } = await supabase.auth.signUp({
         email: formData.email,
         password: formData.password,
-        options: { data: { full_name: formData.username, phone: formData.phone } },
+        options: { data: { full_name: formData.username, phone: formData.phone }, captchaToken: captchaToken || undefined },
       });
       if (error) throw error;
       if (data.user) {
@@ -163,6 +181,15 @@ export default function SignUpPage() {
             </button>
           </div>
         </div>
+
+        {/* Honeypot — visually hidden; a filled value flags a bot */}
+        <input
+          type="text" tabIndex={-1} autoComplete="off" aria-hidden="true"
+          onChange={(e) => { honeypot.current = e.target.value; }}
+          style={{ position: "absolute", left: "-9999px", width: 1, height: 1, opacity: 0 }}
+        />
+
+        <Turnstile onToken={setCaptchaToken} className="mt-5" />
 
         <button
           disabled={loading}
