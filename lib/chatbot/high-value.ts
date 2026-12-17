@@ -100,7 +100,7 @@ export function looksLikeBudgetStatement(text: string): boolean {
   return /\bbudget\b|\bprice range\b|\bbudget is\b|\blooking to spend\b|\bcan spend\b/i.test(text);
 }
 
-/** Asked on channels where we have no phone number (the website widget). */
+/** Asked on channels where we have no way to reach them (the website widget). */
 export const CONTACT_REQUEST_MESSAGE =
   "That's a serious build, and at that budget I'd rather one of our builders walked you through the " +
   "options than have me guess at a parts list.\n\n" +
@@ -111,11 +111,25 @@ export const CONTACT_CAPTURED_MESSAGE =
   "Thank you — I've passed this to our team. They'll contact you as soon as possible to put the build " +
   "together with you.";
 
-/** Said on WhatsApp, where their number is already the conversation. */
-export const CONTACT_ON_FILE_MESSAGE =
+const HIGH_VALUE_OPENER =
   "That's a serious build, and at that budget I'd rather one of our builders walked you through the " +
-  "options than have me guess at a parts list.\n\n" +
-  "I've passed this to our team along with this number — they'll contact you as soon as possible.";
+  "options than have me guess at a parts list.\n\n";
+
+/**
+ * Said on channels where the conversation itself is the contact detail.
+ *
+ * Worded per channel because the generic version was visibly silly: on email
+ * it would have asked someone for an email address we were in the middle of
+ * replying to. Asking a customer for something they have already given is the
+ * fastest way to look like nobody is reading.
+ */
+export function contactOnFileMessage(channel: string): string {
+  const where =
+    channel === "email"
+      ? "I've passed this to our team along with your email address"
+      : "I've passed this to our team along with this number";
+  return `${HIGH_VALUE_OPENER}${where} — they'll contact you as soon as possible.`;
+}
 
 export interface ExtractedContact {
   phone?: string;

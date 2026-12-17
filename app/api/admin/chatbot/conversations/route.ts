@@ -10,6 +10,7 @@ interface ConversationListRow {
   status: string;
   updated_at: string;
   created_at: string;
+  attention_cleared_at: string | null;
   chatbot_users: { display_name: string | null; channel_identities: Record<string, string> } | null;
   chatbot_messages: { content: string; role: string; created_at: string }[];
 }
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   let query = supabaseAdmin
     .from("chatbot_conversations")
     .select(
-      `id, channel, status, updated_at, created_at,
+      `id, channel, status, updated_at, created_at, attention_cleared_at,
        chatbot_users ( display_name, channel_identities ),
        chatbot_messages ( content, role, created_at )`
     )
@@ -51,9 +52,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const rows = (data ?? []) as unknown as ConversationListRow[];
 
   const conversations = rows.map((row) => {
-    const lastMessage = [...(row.chatbot_messages ?? [])].sort((a, b) =>
+    const sorted = [...(row.chatbot_messages ?? [])].sort((a, b) =>
       a.created_at < b.created_at ? 1 : -1
-    )[0];
+    );
+    const lastMessage = sorted[0];
+    // The console decides "needs a person" from this and attentionClearedAt:
+    // a resolved conversation comes back the moment the customer writes again.
+    const lastInbound = sorted.find((m) => m.role === "user");
 
     return {
       id: row.id,
@@ -63,6 +68,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       createdAt: row.created_at,
       externalUserId: row.chatbot_users?.channel_identities?.[row.channel] ?? "unknown",
       displayName: row.chatbot_users?.display_name ?? null,
+      attentionClearedAt: row.attention_cleared_at,
+      lastInboundAt: lastInbound?.created_at ?? null,
       lastMessage: lastMessage
         ? { content: lastMessage.content, role: lastMessage.role, createdAt: lastMessage.created_at }
         : null,

@@ -1,9 +1,9 @@
 import { getBrief, setBrief } from "./build-brief";
 import {
   CONTACT_CAPTURED_MESSAGE,
-  CONTACT_ON_FILE_MESSAGE,
   CONTACT_REQUEST_MESSAGE,
   CONTACT_RETRY_MESSAGE,
+  contactOnFileMessage,
   extractContact,
   isHighValueBudget,
 } from "./high-value";
@@ -36,9 +36,13 @@ const ASK_COUNT_KEY = "__hv_asks";
 
 /**
  * Channels where the customer's handle IS a way to reach them, so there's
- * nothing to ask for. On WhatsApp the conversation is their mobile number.
+ * nothing to ask for. On WhatsApp the conversation is their mobile number;
+ * on email it is their address.
+ *
+ * Email was missing here at first, which meant a ₹2 lakh enquiry by email got
+ * a reply asking for an email address — sent to that address.
  */
-const SELF_IDENTIFYING = new Set(["whatsapp"]);
+const SELF_IDENTIFYING = new Set(["whatsapp", "email"]);
 
 /** Asking a third time is nagging — hand to a person instead. */
 const MAX_ASKS = 2;
@@ -147,15 +151,15 @@ export async function beginHighValueCapture(params: {
   const budgetPhrase = budget.trim().slice(0, 200);
 
   if (SELF_IDENTIFYING.has(channel)) {
-    // Their number is the conversation — don't ask for what we already have.
+    // Their handle is the conversation — don't ask for what we already have.
     await routeHighValueLead({
       channel,
       customer,
       budget: budgetPhrase,
-      contact: { phone: customer },
+      contact: channel === "email" ? { email: customer } : { phone: customer },
       originalMessage,
     });
-    return { text: CONTACT_ON_FILE_MESSAGE, resolved: true };
+    return { text: contactOnFileMessage(channel), resolved: true };
   }
 
   await setBrief(conversationId, {

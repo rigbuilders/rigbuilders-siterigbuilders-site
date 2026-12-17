@@ -23,7 +23,7 @@ export async function GET(
   const { data: conversation, error: convError } = await supabaseAdmin
     .from("chatbot_conversations")
     .select(
-      `id, channel, status, updated_at, created_at,
+      `id, channel, status, updated_at, created_at, attention_cleared_at,
        chatbot_users ( display_name, channel_identities )`
     )
     .eq("id", id)
@@ -52,7 +52,12 @@ export async function GET(
 /**
  * PATCH /api/admin/chatbot/conversations/:id — update status
  * (active = bot auto-replies, handed_off = paused for this conversation
- * only, closed = archived). Body: { status: "active" | "handed_off" | "closed" }
+ * only, closed = archived). Body: { status: "active" | "handed_off" | "closed", resolved?: boolean }
+ *
+ * { status: "handed_off", resolved: true } is "done, keep the bot off": the
+ * bot stays silent, and attention_cleared_at records that nobody needs to
+ * act until the customer writes again (security/chatbot_attention_cleared.sql).
+ * Every other change clears it, so a manual "needs a person" always flags.
  */
 export async function PATCH(
   req: NextRequest,
@@ -71,10 +76,28 @@ export async function PATCH(
     return NextResponse.json({ error: "status must be active, handed_off, or closed" }, { status: 400 });
   }
 
+  const resolved = body?.resolved === true;
+  if (resolved && status !== "handed_off") {
+    return NextResponse.json({ error: "resolved is only valid with status handed_off" }, { status: 400 });
+  }
+
   try {
     await updateConversationStatus(id, status);
-    return NextResponse.json({ status: "ok" });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
+
+  // Separate from the status write on purpose: the status is what silences
+  // or wakes the bot, and must land even if this bookkeeping fails.
+  const { error: clearError } = await supabaseAdmin
+    .from("chatbot_conversations")
+    .update({ attention_cleared_at: resolved ? new Date().toISOString() : null })
+    .eq("id", id);
+  if (clearError) {
+    return NextResponse.json(
+      { error: `Status changed, but the resolved mark failed: ${clearError.message}` },
+      { status: 500 }
+    );
+  }
+  return NextResponse.json({ status: "ok" });
 }
