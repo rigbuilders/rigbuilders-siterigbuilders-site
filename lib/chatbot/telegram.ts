@@ -76,6 +76,20 @@ const CHANNEL_ROUTE: Record<string, string> = {
 };
 
 /**
+ * Link to one conversation, not just the channel's inbox. On the owner's
+ * phone the Rig Builders Console app claims these URLs (Android App Links,
+ * public/.well-known/assetlinks.json), so tapping it in Telegram opens that
+ * customer's thread directly. Anywhere else it opens the web dashboard,
+ * which reads ?c= and selects the same conversation. Before this, the link
+ * went to the channel inbox and the owner had to find the customer by hand.
+ */
+function conversationUrl(channel: string, conversationId: string): string {
+  const route = CHANNEL_ROUTE[channel];
+  if (!route) return `${SITE_URL}/admin/chatbot`;
+  return `${SITE_URL}/admin/chatbot/${route}?c=${encodeURIComponent(conversationId)}`;
+}
+
+/**
  * Posts one inbound customer message and records the mapping so a reply to it
  * reaches the right person.
  */
@@ -90,7 +104,7 @@ export async function notifyTelegramOfMessage(params: {
   if (!config) return;
 
   const label = CHANNEL_LABEL[params.channel] ?? params.channel;
-  const inboxUrl = `${SITE_URL}/admin/chatbot/${CHANNEL_ROUTE[params.channel] ?? ""}`;
+  const inboxUrl = conversationUrl(params.channel, params.conversationId);
   const body = params.text?.trim() || "(no text)";
 
   // Reply instructions are included deliberately: the whole mechanism depends
@@ -101,7 +115,7 @@ export async function notifyTelegramOfMessage(params: {
     `${escapeHtml(body)}\n\n` +
     `<i>Reply to this message to answer the customer.</i>` +
     (params.mediaUrl ? `\n<a href="${escapeHtml(params.mediaUrl)}">View attachment</a>` : "") +
-    `\n<a href="${escapeHtml(inboxUrl)}">Open inbox</a>`;
+    `\n<a href="${escapeHtml(inboxUrl)}">Open conversation</a>`;
 
   const sent = await callTelegram("sendMessage", {
     chat_id: config.chatId,
@@ -141,6 +155,38 @@ export async function notifyTelegramOfMessage(params: {
  *
  * Still carries the link row, so it can be replied to like any other alert.
  */
+/**
+ * "Something broke and nobody will retry it."
+ *
+ * Distinct from the customer-facing alerts: there is no conversation to open
+ * and no one to reply to, only work that silently did not happen.
+ *
+ * Exists because of the email webhook. A webhook that acknowledges before
+ * doing its work — which it must, or the sender times out — gives up its
+ * safety net: the provider sees 200 and never redelivers. The only thing
+ * standing between a failure and a customer waiting forever is this message.
+ */
+export async function notifyTelegramOpsFailure(params: {
+  what: string;
+  detail: string;
+  context?: string;
+}): Promise<void> {
+  const config = getTelegramConfig();
+  if (!config) return;
+
+  const contextLine = params.context ? `\n<b>Context:</b> ${escapeHtml(params.context)}` : "";
+
+  await callTelegram("sendMessage", {
+    chat_id: config.chatId,
+    text:
+      `🛠 <b>FAILED — NOT RETRIED</b>\n` +
+      `<b>What:</b> ${escapeHtml(params.what)}${contextLine}\n\n` +
+      `${escapeHtml(params.detail)}\n\n` +
+      `<i>This will not happen by itself. Someone has to handle it.</i>`,
+    parse_mode: "HTML",
+  });
+}
+
 export async function notifyTelegramEscalation(params: {
   channel: string;
   externalUserId: string;
@@ -152,7 +198,7 @@ export async function notifyTelegramEscalation(params: {
   if (!config) return;
 
   const label = CHANNEL_LABEL[params.channel] ?? params.channel;
-  const inboxUrl = `${SITE_URL}/admin/chatbot/${CHANNEL_ROUTE[params.channel] ?? ""}`;
+  const inboxUrl = conversationUrl(params.channel, params.conversationId);
 
   // The customer's own number is the contact detail on WhatsApp — surfacing
   // it here means nobody has to go and look it up, and the bot never has to
@@ -167,7 +213,7 @@ export async function notifyTelegramEscalation(params: {
     `<b>Why:</b> ${escapeHtml(params.reason)}${contactLine}\n\n` +
     `${escapeHtml(params.text?.trim() || "(no text)")}\n\n` +
     `<i>Reply to this message to answer them directly, or reply /resume to hand it back to the bot.</i>\n` +
-    `<a href="${escapeHtml(inboxUrl)}">Open inbox</a>`;
+    `<a href="${escapeHtml(inboxUrl)}">Open conversation</a>`;
 
   const sent = await callTelegram("sendMessage", {
     chat_id: config.chatId,
@@ -216,14 +262,14 @@ export async function notifyTelegramCategorised(params: {
   if (!config) return;
 
   const label = CHANNEL_LABEL[params.channel] ?? params.channel;
-  const inboxUrl = `${SITE_URL}/admin/chatbot/${CHANNEL_ROUTE[params.channel] ?? ""}`;
+  const inboxUrl = conversationUrl(params.channel, params.conversationId);
 
   const message =
     `<b>${escapeHtml(params.heading.toUpperCase())}</b>\n` +
     `${escapeHtml(label)} — <code>${escapeHtml(params.externalUserId)}</code>\n\n` +
     `${escapeHtml(params.summary)}\n\n` +
     `<i>Reply to this message to answer them.</i>\n` +
-    `<a href="${escapeHtml(inboxUrl)}">Open inbox</a>`;
+    `<a href="${escapeHtml(inboxUrl)}">Open conversation</a>`;
 
   const sent = await callTelegram("sendMessage", {
     chat_id: config.chatId,

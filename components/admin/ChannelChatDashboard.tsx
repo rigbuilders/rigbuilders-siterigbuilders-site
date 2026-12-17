@@ -398,6 +398,15 @@ export default function ChannelChatDashboard({ channel, theme }: { channel: stri
     loadWatched();
   }, [ready, loadConversations, loadExcluded, loadWatched]);
 
+  // Telegram alerts link to ?c=<conversationId> so a tap lands on that
+  // customer, not on the inbox with a search ahead of it. Read once, after
+  // auth, so the thread load runs with a valid session.
+  useEffect(() => {
+    if (!ready) return;
+    const fromLink = new URLSearchParams(window.location.search).get("c");
+    if (fromLink) setSelectedId(fromLink);
+  }, [ready]);
+
   useEffect(() => {
     if (selectedId) loadThread(selectedId);
   }, [selectedId, loadThread]);

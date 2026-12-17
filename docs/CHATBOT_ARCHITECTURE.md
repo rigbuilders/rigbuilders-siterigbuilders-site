@@ -211,6 +211,17 @@ silence.
 that compensated for the pending marker was wrong — budget and processor both
 showed "(3 of 6)".
 
+**A webhook must answer before it works.** The email route did the whole
+pipeline — orchestrator, LLM call, Resend send — before returning 200. That is
+tens of seconds; Hostinger waits about one. Every delivery since the day it
+was switched on was marked Fail, durations clustered at ~1000ms, error "0 —
+your endpoint didn't respond" (no HTTP status at all, because we were still
+thinking). Hostinger then stopped attempting delivery entirely while its
+toggle still read Active, so mail landed in the mailbox for three weeks with
+nothing even tried. Fixed by acknowledging immediately and processing in
+`after()`. The cost is that nothing is ever redelivered, so every failure path
+now ends in a Telegram ops alert — that alert is the only retry left.
+
 **Greetings are not all English.** "Hi lo" was classified `other` and answered
 generically instead of being greeted. `NO_INTENT` now carries the Hinglish
 forms, and a trailing honorific ("ji", "bhai", "sir") is stripped before the
