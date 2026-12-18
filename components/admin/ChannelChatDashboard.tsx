@@ -17,7 +17,28 @@ import {
   FaPaperclip,
   FaArrowLeft,
   FaDownload,
+  FaPlus,
 } from "react-icons/fa";
+
+/**
+ * An approved WhatsApp message template, as returned by
+ * /api/admin/chatbot/outbound.
+ */
+interface OutboundTemplate {
+  name: string;
+  language: string;
+  category: string;
+  body: string;
+  variableCount: number;
+}
+
+/** Fills {{1}}, {{2}} … so the admin sees the real message before sending. */
+function renderTemplate(body: string, variables: string[]): string {
+  return body.replace(/\{\{(\d+)\}\}/g, (_m, i) => {
+    const v = variables[Number(i) - 1];
+    return v?.trim() ? v : `{{${i}}}`;
+  });
+}
 
 const ADMIN_EMAIL = "rigbuilders123@gmail.com";
 
@@ -329,6 +350,18 @@ export default function ChannelChatDashboard({ channel, theme }: { channel: stri
   const [newWatchNumber, setNewWatchNumber] = useState("");
   const [newWatchLabel, setNewWatchLabel] = useState("");
 
+  // Starting a conversation with a number that has never messaged us. Only
+  // possible on WhatsApp, and only via an approved template — see
+  // lib/chatbot/whatsapp-outbound.ts.
+  const [showCompose, setShowCompose] = useState(false);
+  const [templates, setTemplates] = useState<OutboundTemplate[]>([]);
+  const [canListTemplates, setCanListTemplates] = useState(true);
+  const [composePhone, setComposePhone] = useState("");
+  const [composeTemplate, setComposeTemplate] = useState("");
+  const [composeVars, setComposeVars] = useState<string[]>([]);
+  const [composeSending, setComposeSending] = useState(false);
+  const [composeError, setComposeError] = useState("");
+
   const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [mediaCaption, setMediaCaption] = useState("");
   const [showMediaPicker, setShowMediaPicker] = useState(false);
@@ -598,6 +631,59 @@ export default function ChannelChatDashboard({ channel, theme }: { channel: stri
     }
   };
 
+  const openCompose = async () => {
+    setShowCompose(true);
+    setComposeError("");
+    try {
+      const data = await authedFetch("/api/admin/chatbot/outbound");
+      setTemplates(data.templates || []);
+      setCanListTemplates(Boolean(data.canList));
+      if (data.templates?.length === 1) selectTemplate(data.templates[0]);
+    } catch (err) {
+      setComposeError((err as Error).message);
+    }
+  };
+
+  const selectTemplate = (t: OutboundTemplate) => {
+    setComposeTemplate(t.name);
+    // One empty slot per placeholder, so the inputs match the template the
+    // admin just picked rather than whatever the previous one needed.
+    setComposeVars(Array.from({ length: t.variableCount }, () => ""));
+  };
+
+  const selectedTemplate = templates.find((t) => t.name === composeTemplate);
+
+  const sendTemplate = async () => {
+    if (!composePhone.trim() || !composeTemplate) return;
+    setComposeSending(true);
+    setComposeError("");
+    try {
+      const rendered = selectedTemplate ? renderTemplate(selectedTemplate.body, composeVars) : "";
+      const data = await authedJsonFetch("/api/admin/chatbot/outbound", {
+        method: "POST",
+        body: JSON.stringify({
+          phone: composePhone.trim(),
+          templateName: composeTemplate,
+          language: selectedTemplate?.language || "en",
+          variables: composeVars,
+          renderedBody: rendered,
+        }),
+      });
+      setShowCompose(false);
+      setComposePhone("");
+      setComposeVars([]);
+      setComposeTemplate("");
+      await loadConversations();
+      // Drop straight into the thread — the admin started this conversation
+      // to have it, not to admire it in a list.
+      if (data.conversationId) setSelectedId(data.conversationId);
+    } catch (err) {
+      setComposeError((err as Error).message);
+    } finally {
+      setComposeSending(false);
+    }
+  };
+
   if (!ready) {
     return (
       <div className="min-h-screen bg-[#121212] flex items-center justify-center text-white font-orbitron animate-pulse">
@@ -634,6 +720,14 @@ export default function ChannelChatDashboard({ channel, theme }: { channel: stri
               </div>
             </div>
             <div className="flex gap-3">
+              {channel === "whatsapp" && (
+                <button
+                  onClick={openCompose}
+                  className="bg-white text-black hover:bg-white/90 px-4 py-2 rounded flex items-center gap-2 text-xs uppercase font-bold transition-all"
+                >
+                  <FaPlus /> New chat
+                </button>
+              )}
               <button
                 onClick={() => setShowWatched((s) => !s)}
                 className="bg-black/20 hover:bg-black/30 px-4 py-2 rounded flex items-center gap-2 text-xs uppercase font-bold border border-white/20 transition-all"
@@ -656,6 +750,129 @@ export default function ChannelChatDashboard({ channel, theme }: { channel: stri
           </div>
         </div>
       </div>
+
+      {showCompose && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center overflow-y-auto p-4 pt-20">
+          <div className="bg-[#1A1A1A] border border-white/10 rounded-xl p-6 w-full max-w-xl">
+            <h2 className="font-orbitron text-lg font-bold mb-1">Message a new number</h2>
+            <p className="text-brand-silver text-xs mb-5 leading-relaxed">
+              WhatsApp only delivers free-form messages to people who have written to you in the last 24
+              hours. To reach someone new you must send one of Meta&apos;s approved templates — you can fill
+              in the blanks, but not change the wording. Once they reply, you can chat normally.
+            </p>
+
+            <label className="block text-xs uppercase font-bold text-brand-silver mb-1">Phone number</label>
+            <input
+              value={composePhone}
+              onChange={(e) => setComposePhone(e.target.value)}
+              placeholder="98765 43210  or  +91 98765 43210"
+              className="w-full bg-[#121212] border border-white/10 rounded px-3 py-2 text-sm mb-4"
+            />
+
+            <label className="block text-xs uppercase font-bold text-brand-silver mb-1">Template</label>
+            {templates.length === 0 ? (
+              <div className="bg-[#121212] border border-white/10 rounded p-3 text-sm text-brand-silver mb-4">
+                {canListTemplates ? (
+                  <>
+                    No approved templates yet. Create one in Meta Business Manager under{" "}
+                    <span className="text-white">WhatsApp Manager → Message templates</span>, wait for
+                    approval, then reopen this.
+                  </>
+                ) : (
+                  <>
+                    Can&apos;t list your templates — <span className="text-white">WA_BUSINESS_ACCOUNT_ID</span>{" "}
+                    isn&apos;t set. Type the approved template&apos;s exact name below.
+                  </>
+                )}
+                {!canListTemplates && (
+                  <input
+                    value={composeTemplate}
+                    onChange={(e) => setComposeTemplate(e.target.value)}
+                    placeholder="template_name"
+                    className="w-full bg-[#1A1A1A] border border-white/10 rounded px-3 py-2 text-sm mt-3"
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2 mb-4">
+                {templates.map((t) => (
+                  <button
+                    key={`${t.name}:${t.language}`}
+                    onClick={() => selectTemplate(t)}
+                    className={`w-full text-left bg-[#121212] border rounded px-3 py-2 transition-all ${
+                      composeTemplate === t.name ? "border-white/60" : "border-white/10 hover:border-white/30"
+                    }`}
+                  >
+                    <div className="text-sm font-bold">
+                      {t.name}{" "}
+                      <span className="text-brand-silver font-normal">
+                        · {t.language} · {t.category.toLowerCase()}
+                      </span>
+                    </div>
+                    <div className="text-xs text-brand-silver mt-1 whitespace-pre-wrap">{t.body}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {composeVars.length > 0 && (
+              <div className="mb-4">
+                <label className="block text-xs uppercase font-bold text-brand-silver mb-1">
+                  Fill in the blanks
+                </label>
+                {composeVars.map((v, i) => (
+                  <input
+                    key={i}
+                    value={v}
+                    onChange={(e) => {
+                      const next = [...composeVars];
+                      next[i] = e.target.value;
+                      setComposeVars(next);
+                    }}
+                    placeholder={`{{${i + 1}}}`}
+                    className="w-full bg-[#121212] border border-white/10 rounded px-3 py-2 text-sm mb-2"
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* A template send costs money and can't be unsent, so the exact
+                text goes on screen before the button does anything. */}
+            {selectedTemplate && (
+              <div className="mb-4">
+                <label className="block text-xs uppercase font-bold text-brand-silver mb-1">
+                  They will receive
+                </label>
+                <div className="bg-[#0b2e1f] border border-green-900/50 rounded px-3 py-2 text-sm whitespace-pre-wrap">
+                  {renderTemplate(selectedTemplate.body, composeVars)}
+                </div>
+              </div>
+            )}
+
+            {composeError && (
+              <div className="bg-red-950/50 border border-red-900 rounded px-3 py-2 text-sm text-red-300 mb-4">
+                {composeError}
+              </div>
+            )}
+
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setShowCompose(false)}
+                className="px-4 py-2 rounded text-xs uppercase font-bold border border-white/20 hover:bg-white/5"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={sendTemplate}
+                disabled={composeSending || !composePhone.trim() || !composeTemplate}
+                className="bg-white text-black px-4 py-2 rounded text-xs uppercase font-bold disabled:opacity-40"
+              >
+                {composeSending ? "Sending…" : "Send"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="px-6 max-w-[1400px] mx-auto mt-6">
         {showWatched && (

@@ -211,9 +211,10 @@ export default function DashboardPage() {
     const allIn = q?.gst_inclusive ? face : face * 1.18;
     const taxable = allIn / 1.18;
     const gst = allIn - taxable;
-    const delivery = Number(q?.delivery) || 0;
+    const deliveryMode = q?.data?.deliveryMode || (Number(q?.delivery) > 0 ? "charge" : "included");
+    const delivery = deliveryMode === "charge" ? (Number(q?.delivery) || 0) : 0;
     const goods = showGst ? allIn : face;
-    return { face, showGst, taxable, gst, gstHalf: gst / 2, delivery, grand: goods + delivery };
+    return { face, showGst, taxable, gst, gstHalf: gst / 2, delivery, deliveryMode, grand: goods + delivery };
   };
 
   const getProgressWidth = (status: string) => {
@@ -510,7 +511,9 @@ export default function DashboardPage() {
                   ) : (
                     <Row label="Subtotal" value={`₹${inr(t.face)}`} muted />
                   )}
-                  {t.delivery > 0 && <Row label="Delivery (insured)" value={`₹${inr(t.delivery)}`} muted />}
+                  {t.deliveryMode === "charge" && t.delivery > 0 && <Row label="Delivery (insured)" value={`₹${inr(t.delivery)}`} muted />}
+                  {t.deliveryMode === "included" && <Row label="Delivery (insured)" value="Included" muted />}
+                  {t.deliveryMode === "tbd" && <Row label="Delivery (insured)" value="Quoted after delivery mode is confirmed" muted />}
                   <div className="flex justify-between items-center border-t-2 border-[#161616] mt-2 pt-3">
                     <span className="font-orbitron font-black">Final Amount</span>
                     <span className="font-orbitron font-black text-rb-orange text-lg">₹{inr(viewQuote.total || t.grand)}</span>

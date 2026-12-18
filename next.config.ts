@@ -93,6 +93,21 @@ const nextConfig: NextConfig = {
   // line is harmless under Turbopack either way.
   transpilePackages: ["@react-pdf/renderer"],
 
+  // Ship the quotation PDF's fonts + logo into the serverless functions that
+  // render quotes. WHY: lib/chatbot/quotation-pdf.ts used to fetch these over
+  // HTTPS from our own CDN at runtime (Font.register + <Image> with
+  // https://www.rigbuilders.in/... URLs). That worked locally but failed inside
+  // the Vercel function in production — a customer who asked for two GPUs got the
+  // apology fallback instead of a quotation. Tracing the files in lets the module
+  // read them straight off the function's filesystem, with no network round-trip.
+  outputFileTracingIncludes: {
+    "/api/**": [
+      "./public/fonts/Saira-Regular.ttf",
+      "./public/fonts/Saira-Bold.ttf",
+      "./public/icons/logo.png",
+    ],
+  },
+
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "**" }, // Allows all external images

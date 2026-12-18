@@ -74,6 +74,65 @@ async function extractQuotationTerms(userMessage: string): Promise<string[]> {
   }
 }
 
+const inr = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
+
+// Identity-bearing tokens of a search term: anything containing a digit — model
+// numbers ("4060", "7800x3d") and capacities ("32gb", "1tb"). These are what
+// tell one product from another; generic words ("rtx", "ram", "ddr5-less") don't.
+function identityTokens(term: string): string[] {
+  return term
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.replace(/[^a-z0-9]/g, ""))
+    .filter((t) => t.length >= 3 && /\d/.test(t));
+}
+
+/**
+ * Strict identity check between an extracted term and a candidate product.
+ *
+ * WHY (docs/CHATBOT_ARCHITECTURE.md §6 — "the catalogue is the only thing that
+ * exists"): findRelevantProducts is a *relevance* search, not an identity match.
+ * For a specific-part term it can return the cheapest in-category product or a
+ * loose fuzzy hit, and this flow used to take its top row verbatim. That is how a
+ * customer's deliberately-fake "RTX 4060 10GB" fuzzy-matched a real RTX 4060
+ * (8GB) and would have been quoted a card they never asked for — the exact
+ * invented-product failure §6 was written to kill. Require every identity token
+ * of the term to actually appear in the product's identity, else it's not a
+ * match. A term with no model-number tokens ("wireless mouse") has nothing to
+ * verify, so it defers to the matcher's own ranking by returning true.
+ */
+function confidentlyMatches(
+  term: string,
+  p: { breadcrumb_name?: string | null; nickname?: string | null; configurator_name?: string | null; name: string }
+): boolean {
+  const tokens = identityTokens(term);
+  if (tokens.length === 0) return true;
+  const identity = [p.breadcrumb_name, p.nickname, p.configurator_name, p.name]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  return tokens.every((t) => identity.includes(t));
+}
+
+// The guaranteed deliverable. The PDF is a nicety on top of this; if PDF render
+// or upload fails, the customer still gets real catalogue prices as text rather
+// than an apology (Dec 2026 incident: a PDF failure sent the apology fallback
+// and the customer got no quote at all).
+function formatPlainQuote(items: QuotationItem[]): string {
+  const lines = items.map((it) => `• ${it.name} — ${inr(it.price)}`);
+  const total = items.reduce((s, it) => s + (Number(it.price) || 0), 0);
+  return [
+    "Here's your quotation with the latest pricing:",
+    "",
+    ...lines,
+    "",
+    `Estimated total: ${inr(total)}`,
+    "",
+    "Prices are subject to stock availability and may change slightly at checkout once taxes/shipping are added. Let me know if you'd like to proceed or adjust anything!",
+  ].join("\n");
+}
+
 /**
  * Returns null when this message isn't (or doesn't resolve to) a
  * multi-product quotation request — the caller should fall through to the
@@ -92,15 +151,25 @@ export async function tryHandleQuotationRequest(
   const missing: string[] = [];
 
   for (const term of terms) {
-    const candidates = await findRelevantProducts(term, 1);
-    const best = candidates[0];
-    if (best && best.in_stock) {
+    // Pull several candidates (not just the top one) so the right product isn't
+    // missed when a less-relevant row happens to rank first, then accept only a
+    // candidate that is both in stock AND a strict identity match (see
+    // confidentlyMatches — this is what stops an invented "RTX 4060 10GB" from
+    // being quoted as a real 4060).
+    const candidates = await findRelevantProducts(term, 8);
+    const best = candidates.find((c) => c.in_stock && confidentlyMatches(term, c));
+    if (best) {
       matched.push({
         name: best.breadcrumb_name?.trim() || best.name,
         price: best.price,
         category: best.category,
       });
     } else {
+      if (candidates[0]) {
+        console.log(
+          `[chatbot:quotation] "${term}" not quoted — top candidate "${candidates[0].breadcrumb_name || candidates[0].name}" is not a confident identity match or is out of stock; routing for manual check`
+        );
+      }
       missing.push(term);
     }
   }
@@ -140,37 +209,44 @@ export async function tryHandleQuotationRequest(
     return { text: holdingReply };
   }
 
-  try {
-    const pdf = await generateQuotationPDF(matched);
-    const path = `quotations/${conversationId}/${Date.now()}-quotation.pdf`;
+  // The prices are already in hand (matched[]). Whatever happens with the PDF,
+  // the customer must leave with those prices — never an apology (Dec 2026).
+  const plainQuote = formatPlainQuote(matched);
 
+  // Step 1 — render the PDF. A render failure (fonts, @react-pdf, bad data) is
+  // logged distinctly from an upload failure so the Vercel log alone tells you
+  // which half broke, without a code dig.
+  let pdf: Buffer;
+  try {
+    pdf = await generateQuotationPDF(matched);
+  } catch (err) {
+    console.error(`[chatbot:quotation] PDF render failed — sending prices as text: ${(err as Error).message}`);
+    await appendMessage(conversationId, "assistant", plainQuote, "quotation");
+    return { text: plainQuote };
+  }
+
+  // Step 2 — upload to storage + get a public URL. Distinct catch: a storage
+  // outage / bad bucket is a different problem from a render error.
+  let pdfUrl: string;
+  try {
+    const objectPath = `quotations/${conversationId}/${Date.now()}-quotation.pdf`;
     const { error: uploadError } = await supabaseAdmin.storage
       .from("chatbot-media")
-      .upload(path, pdf, { contentType: "application/pdf", upsert: false });
-
-    if (uploadError) {
-      throw new Error(`Storage upload failed: ${uploadError.message}`);
-    }
-
-    const { data: publicUrlData } = supabaseAdmin.storage.from("chatbot-media").getPublicUrl(path);
-    const pdfUrl = publicUrlData.publicUrl;
-
-    const replyText =
-      "Here's your quotation with the latest pricing — let me know if you'd like to proceed or need anything adjusted!";
-    await appendMessage(conversationId, "assistant", replyText, "quotation", { url: pdfUrl, type: "document" });
-
-    return {
-      text: replyText,
-      media: { url: pdfUrl, type: "document", caption: "Rig Builders — Quotation" },
-    };
+      .upload(objectPath, pdf, { contentType: "application/pdf", upsert: false });
+    if (uploadError) throw new Error(uploadError.message);
+    pdfUrl = supabaseAdmin.storage.from("chatbot-media").getPublicUrl(objectPath).data.publicUrl;
   } catch (err) {
-    // A failure here (storage down, PDF render error) shouldn't leave the
-    // customer with silence — same fallback tone as the orchestrator's own
-    // "all LLM providers failed" case.
-    console.error(`[chatbot:quotation] PDF generation/upload failed: ${(err as Error).message}`);
-    const fallback =
-      "Sorry, I'm having trouble putting your quotation together right now. A member of the Rig Builders team will follow up with you shortly.";
-    await appendMessage(conversationId, "assistant", fallback, "none");
-    return { text: fallback };
+    console.error(`[chatbot:quotation] storage upload failed — sending prices as text: ${(err as Error).message}`);
+    await appendMessage(conversationId, "assistant", plainQuote, "quotation");
+    return { text: plainQuote };
   }
+
+  const replyText =
+    "Here's your quotation with the latest pricing — let me know if you'd like to proceed or need anything adjusted!";
+  await appendMessage(conversationId, "assistant", replyText, "quotation", { url: pdfUrl, type: "document" });
+
+  return {
+    text: replyText,
+    media: { url: pdfUrl, type: "document", caption: "Rig Builders — Quotation" },
+  };
 }

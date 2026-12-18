@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/adminAuth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { updateConversationStatus } from "@/lib/chatbot/conversation-store";
+import { getReplyWindow, outsideWindowMessage } from "@/lib/chatbot/reply-window";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +47,18 @@ export async function GET(
     return NextResponse.json({ error: msgError.message }, { status: 500 });
   }
 
-  return NextResponse.json({ conversation, messages: messages ?? [] });
+  // Whether a plain reply can still be sent. Returned on every thread so the
+  // admin sees it before typing rather than after pressing Send — outside the
+  // 24-hour window Meta rejects the message, and discovering that after
+  // writing a paragraph is how a customer ends up unanswered.
+  const channel = (conversation as { channel?: string }).channel ?? "";
+  const window = await getReplyWindow(id, channel);
+  const sendWindow = {
+    ...window,
+    label: window.open ? "" : outsideWindowMessage(window.lastInboundAt),
+  };
+
+  return NextResponse.json({ conversation, messages: messages ?? [], sendWindow });
 }
 
 /**

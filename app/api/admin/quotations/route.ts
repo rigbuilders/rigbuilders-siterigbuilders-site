@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requireAdmin } from "@/lib/adminAuth";
 import { generateQuotationNo } from "@/lib/id-generator";
-import { generateQuotationPDF, type QuotationItem } from "@/lib/chatbot/quotation-pdf";
+import { generateQuotationPDF, deliveryOpts, type QuotationItem } from "@/lib/chatbot/quotation-pdf";
 import { Resend } from "resend";
 import QuotationReadyEmail from "@/components/emails/QuotationReadyEmail";
 
@@ -28,7 +28,7 @@ async function archiveQuotationPdf(body: any, quotationNo: string) {
     customerAddress: body?.show_address ? body?.customer_address || undefined : undefined,
     validUntil: body?.valid_until || undefined,
     quoteDate: body?.quote_date || undefined,
-    delivery: Number(body?.delivery) || 0,
+    ...deliveryOpts(body?.data?.deliveryMode, body?.delivery),
     gst: { show: body?.data?.showGst !== false, location: body?.gst_location || "punjab", inclusive: !!body?.gst_inclusive },
   });
   const { error } = await admin.storage.from(QUOTES_BUCKET).upload(`${quotationNo}.pdf`, pdf, {

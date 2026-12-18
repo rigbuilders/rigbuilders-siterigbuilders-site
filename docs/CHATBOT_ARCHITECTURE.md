@@ -160,6 +160,15 @@ customers were silently dropped. The route fans the payload out.
 inside the 24-hour window the customer opens; anything else needs an approved
 Message Template. This is why ops alerts go to Telegram.
 
+To message a new contact from `/admin/chatbot/whatsapp`, use **New chat** —
+it sends an approved template, creates the conversation, and marks it handed
+off so the bot doesn't answer the reply mid-conversation. The window itself
+lives in `reply-window.ts` (one source of truth, covering Messenger and
+Instagram too); templates and phone normalisation live in
+`whatsapp-outbound.ts`. Listing approved templates needs
+`WA_BUSINESS_ACCOUNT_ID` — without it the UI falls back to typing the
+template name by hand.
+
 **The catalogue is the only thing that exists.** The model invented an
 "RTX 4060 10 GB", placed it in product lines, and gave out a fabricated phone
 number. The prompt now states that anything absent from the injected catalogue

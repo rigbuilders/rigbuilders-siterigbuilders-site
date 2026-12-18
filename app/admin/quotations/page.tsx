@@ -51,6 +51,9 @@ export default function QuotationBuilder() {
   const [showAddress, setShowAddress] = useState(true);
   const [validUntil, setValidUntil] = useState("");
   const [delivery, setDelivery] = useState<string>("");
+  // How delivery is presented on the quote: a charged amount, included in the
+  // price, or quoted later once the customer picks a delivery mode.
+  const [deliveryMode, setDeliveryMode] = useState<"charge" | "included" | "tbd">("charge");
   const [includeFloor, setIncludeFloor] = useState(false); // false = percent only
   const [gstLocation, setGstLocation] = useState<"punjab" | "outside">("punjab");
   const [gstInclusive, setGstInclusive] = useState(false); // false = add 18% on top
@@ -229,7 +232,7 @@ export default function QuotationBuilder() {
         customer_email: customerEmail || null, customer_phone: customerPhone || null, customer_address: customerAddress || null,
         show_email: showEmail, show_phone: showPhone, show_address: showAddress,
         include_floor: includeFloor, gst_location: gstLocation, gst_inclusive: gstInclusive,
-        delivery: Number(delivery) || 0, total: grandTotal, data: { cats, showGst },
+        delivery: Number(delivery) || 0, total: grandTotal, data: { cats, showGst, deliveryMode },
       };
       const res = await fetch("/api/admin/quotations", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
       const j = await res.json().catch(() => ({}));
@@ -262,6 +265,7 @@ export default function QuotationBuilder() {
     setCustomerEmail(q.customer_email || ""); setCustomerPhone(q.customer_phone || ""); setCustomerAddress(q.customer_address || "");
     setShowEmail(q.show_email !== false); setShowPhone(q.show_phone !== false); setShowAddress(q.show_address !== false);
     setDelivery(q.delivery != null ? String(q.delivery) : "");
+    setDeliveryMode(q.data?.deliveryMode || (Number(q.delivery) > 0 ? "charge" : "included"));
     setIncludeFloor(!!q.include_floor); setGstLocation(q.gst_location || "punjab"); setGstInclusive(!!q.gst_inclusive);
     setShowGst(q.data?.showGst !== false);
     setCats(q.data?.cats || []);
@@ -269,7 +273,7 @@ export default function QuotationBuilder() {
   const newQuotation = () => {
     setQuotationId(null); setQuotationNo(null); setStatus("draft"); setTitle(""); setCustomer("");
     setCustomerEmail(""); setCustomerPhone(""); setCustomerAddress(""); setShowEmail(true); setShowPhone(true); setShowAddress(true);
-    setValidUntil(""); setQuoteDate(new Date().toISOString().slice(0, 10)); setDelivery(""); setCats([]);
+    setValidUntil(""); setQuoteDate(new Date().toISOString().slice(0, 10)); setDelivery(""); setDeliveryMode("charge"); setCats([]);
   };
 
   // ---- entry flow ----
@@ -297,7 +301,8 @@ export default function QuotationBuilder() {
   const totalTaxable = perLine.reduce((s, x) => s + x.taxable, 0);
   const totalGst = perLine.reduce((s, x) => s + x.gst, 0);
   const gstHalf = totalGst / 2; // CGST / SGST split
-  const grandTotal = goodsTotal + deliveryFee;
+  // Only a charged amount adds to the total; "included" and "to be confirmed" don't.
+  const grandTotal = goodsTotal + (deliveryMode === "charge" ? deliveryFee : 0);
 
   const fmtD = (d: string) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   const inp = "bg-black border border-white/15 rounded px-3 py-2 text-sm text-white focus:border-[#ff5a1f] outline-none";
@@ -464,7 +469,17 @@ export default function QuotationBuilder() {
               <div><label className="text-[10px] uppercase tracking-wider text-gray-400">Customer name</label><input className={`${inp} w-full mt-1`} value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Customer name" /></div>
               <div><label className="text-[10px] uppercase tracking-wider text-gray-400">Quotation date</label><input type="date" className={`${inp} w-full mt-1`} value={quoteDate} onChange={(e) => setQuoteDate(e.target.value)} /></div>
               <div><label className="text-[10px] uppercase tracking-wider text-gray-400">Valid until</label><input type="date" className={`${inp} w-full mt-1`} value={validUntil} onChange={(e) => setValidUntil(e.target.value)} /></div>
-              <div><label className="text-[10px] uppercase tracking-wider text-gray-400">Delivery charges (₹)</label><div className="relative mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">₹</span><input type="number" min="0" className={`${inp} w-full pl-6`} value={delivery} onChange={(e) => setDelivery(e.target.value)} placeholder="0 = free / included" /></div></div>
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-gray-400">Delivery</label>
+                <select className={`${inp} w-full mt-1`} value={deliveryMode} onChange={(e) => setDeliveryMode(e.target.value as any)}>
+                  <option value="charge">Charge an amount</option>
+                  <option value="included">Included in the price</option>
+                  <option value="tbd">Quote after delivery mode is confirmed</option>
+                </select>
+                {deliveryMode === "charge" && (
+                  <div className="relative mt-2"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">₹</span><input type="number" min="0" className={`${inp} w-full pl-6`} value={delivery} onChange={(e) => setDelivery(e.target.value)} placeholder="0 = free" /></div>
+                )}
+              </div>
             </div>
 
             {/* Customer contact — each field independently shown on the quote.
@@ -691,7 +706,9 @@ export default function QuotationBuilder() {
                 )}
               </>
             )}
-            {deliveryFee > 0 && <div className="r sub"><span>Delivery (insured, pan-India)</span><span>₹{inr2(deliveryFee)}</span></div>}
+            {deliveryMode === "charge" && deliveryFee > 0 && <div className="r sub"><span>Delivery (insured, pan-India)</span><span>₹{inr2(deliveryFee)}</span></div>}
+            {deliveryMode === "included" && <div className="r sub"><span>Delivery (insured, pan-India)</span><span>Included</span></div>}
+            {deliveryMode === "tbd" && <div className="r sub"><span>Delivery (insured, pan-India)</span><span>Quoted after delivery mode is confirmed</span></div>}
             <div className="r final"><span>Final amount</span><span className="amt">₹{inr2(grandTotal)}</span></div>
           </div>
 

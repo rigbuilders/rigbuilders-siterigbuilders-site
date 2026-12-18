@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { generateQuotationPDF, type QuotationItem } from "@/lib/chatbot/quotation-pdf";
+import { generateQuotationPDF, deliveryOpts, type QuotationItem } from "@/lib/chatbot/quotation-pdf";
 
 export const dynamic = "force-dynamic";
 
@@ -75,7 +75,7 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       customerAddress: q.show_address ? q.customer_address || undefined : undefined,
       validUntil: q.valid_until || undefined,
       quoteDate: q.quote_date || undefined,
-      delivery: Number(q.delivery) || 0,
+      ...deliveryOpts(q.data?.deliveryMode, q.delivery),
       gst: {
         show: q.data?.showGst !== false,
         location: (q.gst_location as "punjab" | "outside") || "punjab",

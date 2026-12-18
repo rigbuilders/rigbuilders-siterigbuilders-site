@@ -1,4 +1,6 @@
 import React from "react";
+import fs from "fs";
+import path from "path";
 import { Document, Page, View, Text, Image, Font, StyleSheet, renderToBuffer } from "@react-pdf/renderer";
 
 /**
@@ -27,20 +29,67 @@ import { Document, Page, View, Text, Image, Font, StyleSheet, renderToBuffer } f
  */
 
 const e = React.createElement;
-const SITE_URL = "https://www.rigbuilders.in";
 const NAVY = "#0b0b0b";
 const STEEL = "#2e4a6b";
 
-Font.register({
-  family: "Saira",
-  fonts: [
-    { src: `${SITE_URL}/fonts/Saira-Regular.ttf`, fontWeight: "normal" },
-    { src: `${SITE_URL}/fonts/Saira-Bold.ttf`, fontWeight: "bold" },
-  ],
-});
+// ---------------------------------------------------------------------------
+// Assets are read from the bundled filesystem, NOT fetched over HTTP.
+//
+// WHY (real incident, Dec 2026): this module previously registered the fonts and
+// the logo with absolute https://www.rigbuilders.in/... URLs, so every quotation
+// made three cross-network requests from inside the Vercel function back to our
+// own CDN. It rendered fine locally but failed in production — a customer asking
+// for two graphics cards received the apology fallback (quotation-flow.ts catch)
+// instead of a quote. Downloading your own fonts on every render is fragile by
+// construction. The files are traced into the function via
+// outputFileTracingIncludes in next.config.ts and read from disk here, once, at
+// module load. If any asset is missing we degrade (Helvetica / no logo) rather
+// than throw — a plain-looking quote beats no quote.
+// ---------------------------------------------------------------------------
+const PUBLIC_DIR = path.join(process.cwd(), "public");
+
+function assetPath(rel: string): string | null {
+  try {
+    const p = path.join(PUBLIC_DIR, rel);
+    return fs.existsSync(p) ? p : null;
+  } catch {
+    return null;
+  }
+}
+function readAsset(rel: string): Buffer | null {
+  try {
+    const p = assetPath(rel);
+    return p ? fs.readFileSync(p) : null;
+  } catch {
+    return null;
+  }
+}
+
+const SAIRA_REGULAR = assetPath("fonts/Saira-Regular.ttf");
+const SAIRA_BOLD = assetPath("fonts/Saira-Bold.ttf");
+// Logo as a base64 data URI (a plain string src — no network, and no dependence
+// on @react-pdf's buffer-source object form across versions).
+const logoBuf = readAsset("icons/logo.png");
+const LOGO_SRC = logoBuf ? `data:image/png;base64,${logoBuf.toString("base64")}` : null;
+
+// Register Saira from the local TTF paths (the standard server-side @react-pdf
+// approach). Fall back to the built-in Helvetica if the files aren't present, so
+// a tracing miss produces a plainer PDF instead of a hard failure.
+const FONT_FAMILY = SAIRA_REGULAR && SAIRA_BOLD ? "Saira" : "Helvetica";
+if (SAIRA_REGULAR && SAIRA_BOLD) {
+  Font.register({
+    family: "Saira",
+    fonts: [
+      { src: SAIRA_REGULAR, fontWeight: "normal" },
+      { src: SAIRA_BOLD, fontWeight: "bold" },
+    ],
+  });
+} else {
+  console.error("[chatbot:quotation-pdf] Saira fonts not found on disk — falling back to Helvetica. Check outputFileTracingIncludes.");
+}
 
 const styles = StyleSheet.create({
-  page: { paddingHorizontal: 34, paddingVertical: 34, fontFamily: "Saira", fontSize: 10, color: "#111", lineHeight: 1.4 },
+  page: { paddingHorizontal: 34, paddingVertical: 34, fontFamily: FONT_FAMILY, fontSize: 10, color: "#111", lineHeight: 1.4 },
 
   header: { flexDirection: "row", justifyContent: "space-between", borderBottom: `2px solid ${NAVY}`, paddingBottom: 16, marginBottom: 20 },
   headerLeft: { width: "55%" },
@@ -118,12 +167,23 @@ export interface QuotationOptions {
   customerAddress?: string;
   validUntil?: string;      // ISO date
   quoteDate?: string;       // ISO date shown as the quotation date (defaults to today)
-  delivery?: number;        // ₹ delivery charges
+  delivery?: number;        // ₹ delivery charges (used only when there's no deliveryNote)
+  deliveryNote?: string;    // text shown on the Delivery line instead of an amount ("Included", "Quoted after delivery mode is confirmed")
   gst?: {
     show: boolean;
     location: "punjab" | "outside";
     inclusive: boolean;     // are the line prices already GST-inclusive?
   };
+}
+
+// Maps a quotation's delivery mode to the PDF options. "included" / "tbd" show a
+// text note on the Delivery line and add nothing to the total; "charge" (or any
+// legacy row with no mode) uses the numeric amount.
+export function deliveryOpts(mode: string | undefined | null, delivery: any): { delivery?: number; deliveryNote?: string } {
+  const m = mode || (Number(delivery) > 0 ? "charge" : "included");
+  if (m === "included") return { delivery: 0, deliveryNote: "Included" };
+  if (m === "tbd") return { delivery: 0, deliveryNote: "Quoted after delivery mode is confirmed" };
+  return { delivery: Number(delivery) || 0 };
 }
 
 const money = (n: number) => `Rs. ${Math.round(n).toLocaleString("en-IN")}`;
@@ -304,7 +364,8 @@ function buildDocument(items: QuotationItem[], options: QuotationOptions) {
   } else {
     totalRows.push(sumRow("Subtotal", money(faceTotal), "sub"));
   }
-  if (delivery > 0) totalRows.push(sumRow("Delivery (insured)", money2(delivery), "del"));
+  if (options.deliveryNote) totalRows.push(sumRow("Delivery (insured)", options.deliveryNote, "del"));
+  else if (delivery > 0) totalRows.push(sumRow("Delivery (insured)", money2(delivery), "del"));
 
   return e(
     Document,
@@ -319,7 +380,7 @@ function buildDocument(items: QuotationItem[], options: QuotationOptions) {
         e(
           View,
           { style: styles.headerLeft },
-          e(Image, { style: styles.logo, src: `${SITE_URL}/icons/logo.png` }),
+          LOGO_SRC ? e(Image, { style: styles.logo, src: LOGO_SRC }) : null,
           e(Text, { style: styles.bizMeta }, "MCB Z2 12267, Sahibzada Jujhar Singh Nagar,"),
           e(Text, { style: styles.bizMeta }, "Street No. 3A, Bathinda, Punjab, India - 151001"),
           e(Text, { style: styles.bizMeta }, e(Text, { style: styles.bizStrong }, "Phone: "), "+91 7707801014"),
