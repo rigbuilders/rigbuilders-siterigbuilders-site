@@ -70,7 +70,7 @@ export const CATEGORIES: CategoryConfig[] = [
   },
 
   // Peripherals & extras — valid category pages, but not shown on the hub grid.
-  { slug: "monitor", db: "monitor", title: "Gaming Monitors", short: "Monitor", funnel: "simple" },
+  { slug: "monitor", db: "monitor", title: "Monitors", short: "Monitor", funnel: "simple" },
   { slug: "keyboard", db: "keyboard", title: "Mechanical Keyboards", short: "Keyboard", funnel: "simple" },
   { slug: "mouse", db: "mouse", title: "Gaming Mice", short: "Mouse", funnel: "simple" },
   { slug: "combo", db: "combo", title: "Keyboard & Mouse Combos", short: "Combo", funnel: "simple" },

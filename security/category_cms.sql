@@ -72,7 +72,7 @@ values
   ('psu','Power Supplies (PSU)','components','Power Supply','POWER','ENERGY REACTORS','Gold & Platinum Modular Units','/images/Products/psuv2.jpg','simple',false,'{}',6,true,true),
   ('ram','Memory (RAM)','components','Memory (RAM)','MEMORY','SYSTEM CACHE','High-Bandwidth DDR5 Modules','/images/Products/ramv2.jpg','simple',false,'{memory}',7,true,true),
   ('cooler','CPU Coolers','components','Cooler','COOLING','THERMAL CONTROL','AIO Liquid & Air Solutions','/images/Products/aiov2.jpg','simple',false,'{}',8,true,true),
-  ('monitor','Gaming Monitors','accessories','Monitor',null,null,null,null,'simple',false,'{}',20,false,true),
+  ('monitor','Monitors','accessories','Monitor',null,null,null,null,'simple',false,'{}',20,false,true),
   ('keyboard','Mechanical Keyboards','accessories','Keyboard',null,null,null,null,'simple',false,'{}',21,false,true),
   ('mouse','Gaming Mice','accessories','Mouse',null,null,null,null,'simple',false,'{}',22,false,true),
   ('combo','Keyboard & Mouse Combos','accessories','Combo',null,null,null,null,'simple',false,'{}',23,false,true),

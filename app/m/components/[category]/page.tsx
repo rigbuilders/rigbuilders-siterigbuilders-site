@@ -8,7 +8,7 @@ const formatTitle = (cat: string) => {
   const map: Record<string, string> = {
     cpu: "Processors (CPU)", gpu: "Graphics Cards (GPU)", ram: "Memory (RAM)",
     motherboard: "Motherboards", storage: "SSD & Storage", psu: "Power Supplies",
-    cabinet: "PC Cabinets", cooler: "CPU Coolers", monitor: "Gaming Monitors",
+    cabinet: "PC Cabinets", cooler: "CPU Coolers", monitor: "Monitors",
     keyboard: "Mechanical Keyboards", mouse: "Gaming Mice", combo: "Keyboard & Mouse",
     mousepad: "Mouse Pads", usb: "USB Drives"
   };
