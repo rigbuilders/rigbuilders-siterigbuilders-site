@@ -232,7 +232,12 @@ export default function PipelinePage() {
                               Start assembly{!allReceived ? " (parts pending)" : ""}
                             </button>
                           ) : o.status === "ready_to_ship" ? (
-                            <button onClick={() => markShipped(o)} className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold uppercase rounded text-sm flex items-center justify-center gap-2"><FaTruck /> Mark shipped</button>
+                            <>
+                              <Link href="/admin/ops/shipping" className="w-full py-2.5 bg-brand-purple hover:bg-white hover:text-black text-white font-bold uppercase rounded text-sm flex items-center justify-center gap-2">
+                                <FaTruck /> {o.awb_number ? `Booked (${o.carrier} ${o.awb_number})` : "Book carrier → Shipping"}
+                              </Link>
+                              <button onClick={() => markShipped(o)} className="w-full py-2 border border-white/15 text-gray-300 hover:bg-white hover:text-black font-bold uppercase rounded text-xs">Mark shipped (manual)</button>
+                            </>
                           ) : (
                             <p className="text-xs text-gray-500">No stage action — order is {statusMeta(o.status).label.toLowerCase()}.</p>
                           )}

@@ -178,9 +178,15 @@ trusting the parser.
 
 ## Phase 5 — scheduler and SLA
 
-No scheduler exists; `vercel.json` has only a `buildCommand`. Add Vercel
-`crons` (check the plan's frequency limit) and **share it with the ops
-assistant** (`docs/OPS_ASSISTANT_HANDOFF.md` §5) rather than building two.
+No scheduler exists; `vercel.json` has only a `buildCommand`. **Vercel's Hobby
+plan caps cron at once per day**, which covers a daily brief but not this.
+Use Supabase `pg_cron` + `pg_net`, or a GitHub Actions schedule — the options
+and their traps are in `docs/OPS_ASSISTANT_HANDOFF.md` §5. **Build one
+scheduler and share it with the ops assistant**, don't build two.
+
+Make the route idempotent and self-describing: it computes what is due now,
+so it is safe to call twice, at irregular intervals, or by hand. Then the
+trigger is swappable. Every 30 minutes is ample for a 5-working-hour SLA.
 
 5 working hours, 09:00–18:00, Sunday excluded unless the setting is on.
 Business-hours arithmetic: opened 16:00 is due 12:00 next working day. Read

@@ -5,27 +5,16 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useRouter } from "next/navigation";
 import { FaFileInvoiceDollar, FaPlus, FaTrash, FaPrint, FaPen, FaUser, FaThLarge } from "react-icons/fa";
+import { computeSellingPrice as computeSp, type MarginRules } from "@/lib/pricing/selling-price";
 
 const CATS = ["cpu","gpu","motherboard","ram","storage","psu","cabinet","cooler","monitor","keyboard","mouse","combo","mousepad","usb","prebuilt"];
 const inr = (n: any) => Number(n || 0).toLocaleString("en-IN");
 const inr2 = (n: any) => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const uid = () => Math.random().toString(36).slice(2, 9);
 
-// Exact replica of the DB's compute_selling_price(). includeFloor=false is the
-// "percent only" variant (floor forced to 0). Both keep the 49/99 rounding.
-type Rules = Record<string, { pct: number | null; floor: number }>;
-function computeSp(cost: any, category: string, includeFloor: boolean, rules: Rules, defaultPct: number): number {
-  const c = Number(cost) || 0;
-  if (c <= 0) return 0;
-  const rule = rules[category];
-  const pct = rule && rule.pct != null ? rule.pct : defaultPct;
-  const floor = includeFloor ? (rule ? rule.floor : 0) : 0;
-  const raw = c + Math.max(pct * c, floor);
-  const base = Math.floor(raw / 100) * 100;
-  if (base + 49 >= raw) return base + 49;
-  if (base + 99 >= raw) return base + 99;
-  return base + 149;
-}
+// Selling price comes from the single shared rule (lib/pricing/selling-price.ts),
+// which mirrors the SQL compute_selling_price() exactly. No local replica.
+type Rules = MarginRules;
 
 type CatalogItem = { id: string; label: string; nickname: string; breadcrumb: string; price: number; cost: number; draft: boolean };
 type Part = { id: string; productId: string | null; name: string; cost: number; price: number; qty: number; manual: boolean };

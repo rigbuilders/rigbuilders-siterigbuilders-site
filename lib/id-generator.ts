@@ -1,6 +1,19 @@
 // lib/id-generator.ts
 import { SupabaseClient } from "@supabase/supabase-js";
 
+// Rig Builders operates in India (IST = UTC+5:30). These IDs MUST carry the
+// Indian business-day year, not the server's UTC year. Using new Date()
+// .getFullYear() on a UTC server meant an order placed just after midnight IST
+// on Jan 1 (still Dec 31 in UTC) was stamped with the PREVIOUS year — e.g. a
+// 2027 order getting RB-CS-26-016. Deriving the year in Asia/Kolkata fixes this
+// and keeps the ID year in step with the IST-rendered invoice date.
+const IST_TZ = "Asia/Kolkata";
+function istYear(): { yyyy: string; yy: string } {
+  // en-GB + numeric year is locale-stable; the timeZone is what matters.
+  const yyyy = new Intl.DateTimeFormat("en-GB", { timeZone: IST_TZ, year: "numeric" }).format(new Date());
+  return { yyyy, yy: yyyy.slice(-2) };
+}
+
 // Atomically get the next value for a named counter.
 // Requires the increment_counter() SQL function (see security/atomic_counters.sql).
 // Falls back to a timestamp-based suffix only if the RPC is unavailable, so an
@@ -32,9 +45,9 @@ export const generateOrderId = async (
   type: "PB" | "CB" | "CS"
 ) => {
   const counterName = `rb_${type.toLowerCase()}`;
-  const year = new Date().getFullYear().toString().slice(-2);
+  const { yy } = istYear();
   const seq = await nextCounter(supabase, counterName);
-  return `RB-${type}-${year}-${seq}`;
+  return `RB-${type}-${yy}-${seq}`;
 };
 
 /**
@@ -45,18 +58,18 @@ export const generateOrderId = async (
  * only when a quotation is finalized (status → final/"quoted"), then kept stable.
  */
 export const generateQuotationNo = async (supabase: SupabaseClient) => {
-  const year = new Date().getFullYear().toString();
+  const { yyyy } = istYear();
   const seq = await nextCounter(supabase, "rb_qo");
-  return `RB-QO-${year}-${seq}`;
+  return `RB-QO-${yyyy}-${seq}`;
 };
 
 /**
  * Next Invoice Number: INV-RB-{YY}-{XXX}  e.g. INV-RB-26-001
  */
 export const generateInvoiceId = async (supabase: SupabaseClient) => {
-  const year = new Date().getFullYear().toString().slice(-2);
+  const { yy } = istYear();
   const seq = await nextCounter(supabase, "invoice");
-  return `INV-RB-${year}-${seq}`;
+  return `INV-RB-${yy}-${seq}`;
 };
 
 /**

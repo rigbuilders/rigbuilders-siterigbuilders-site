@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { findRelevantProducts } from "./product-knowledge";
 import { generateQuotationPDF, type QuotationItem } from "./quotation-pdf";
+import { generateQuotationNo } from "@/lib/id-generator";
 import { generateReply } from "./llm/router";
 import { appendMessage } from "./conversation-store";
 import { notifyAdminOfQuotationRequest } from "./admin-alerts";
@@ -133,6 +134,79 @@ function formatPlainQuote(items: QuotationItem[]): string {
   ].join("\n");
 }
 
+type MatchedLine = QuotationItem & { productId: string | null };
+
+const prettyCat = (s: string) => String(s || "other").replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+/**
+ * Persist a chatbot quote as a first-class `quotations` row — number, customer
+ * link, record (§2.1, the backbone: before this, no WhatsApp/website quote had
+ * any of those). The line tree is snapshotted in `data.cats` exactly like admin
+ * quotations, each line carrying productId. Marked sent/final because the quote
+ * is delivered in the same turn (`final` = sent, the existing meaning).
+ *
+ * BEST-EFFORT: a persistence failure must never stop the customer getting their
+ * quote (§9). Does NOT fork the admin creation path — it reuses the same table,
+ * the same number generator, and the same email-then-phone customer dedupe.
+ */
+async function persistChatbotQuotation(
+  msg: NormalizedMessage,
+  conversationId: string,
+  lines: MatchedLine[]
+): Promise<void> {
+  try {
+    const quotationNo = await generateQuotationNo(supabaseAdmin);
+    // WhatsApp's externalUserId is the customer's phone; the website is an
+    // anonymous visitorId (not a usable contact), so there's no link there.
+    const phone = msg.channel === "whatsapp" ? msg.externalUserId : null;
+
+    let customerId: string | null = null;
+    if (phone) {
+      const { data: existing } = await supabaseAdmin.from("customers").select("id").eq("phone", phone).limit(1);
+      if (existing?.[0]) {
+        customerId = existing[0].id;
+      } else {
+        const { data } = await supabaseAdmin.from("customers").insert({ phone, source: "chatbot" }).select("id").single();
+        customerId = data?.id ?? null;
+      }
+    }
+
+    const byCat = new Map<string, { dbCat: string; label: string; parts: unknown[] }>();
+    for (const l of lines) {
+      const cat = l.category || "other";
+      if (!byCat.has(cat)) byCat.set(cat, { dbCat: cat, label: prettyCat(cat), parts: [] });
+      byCat.get(cat)!.parts.push({ name: l.name, price: l.price, qty: 1, productId: l.productId, manual: false });
+    }
+    const cats = [...byCat.values()];
+    const total = lines.reduce((s, l) => s + (Number(l.price) || 0), 0);
+
+    await supabaseAdmin.from("quotations").insert({
+      quotation_no: quotationNo,
+      title: `Chatbot quotation (${msg.channel})`,
+      customer_phone: phone,
+      customer_id: customerId,
+      quote_date: new Date().toISOString().slice(0, 10),
+      status: "final", // final = sent (existing meaning)
+      pipeline_status: "sent",
+      source: "chatbot",
+      conversation_id: conversationId,
+      sent_at: new Date().toISOString(),
+      sent_channel: msg.channel,
+      gst_location: "punjab",
+      gst_inclusive: true, // distributor-cost-derived prices are GST-inclusive (§6.1) — must never be false
+      delivery: 0,
+      delivery_amount: 0,
+      delivery_confirmed: true,
+      pricing_mode: "percent_only",
+      data: { cats, showGst: false, deliveryMode: "included" },
+      total,
+    });
+    console.log(`[chatbot:quotation] recorded ${quotationNo} (${lines.length} lines) for conversation ${conversationId}`);
+  } catch (e) {
+    console.error(`[chatbot:quotation] failed to record quotations row (non-fatal): ${(e as Error).message}`);
+  }
+}
+
 /**
  * Returns null when this message isn't (or doesn't resolve to) a
  * multi-product quotation request — the caller should fall through to the
@@ -147,7 +221,9 @@ export async function tryHandleQuotationRequest(
   const terms = await extractQuotationTerms(msg.text);
   if (terms.length < 2) return null; // a single product is the normal flow's job, not this one's
 
-  const matched: QuotationItem[] = [];
+  // productId rides alongside each matched line so the persisted quotation can
+  // trace back to the catalogue item (§2.1); the snapshot price stays authoritative.
+  const matched: (QuotationItem & { productId: string | null })[] = [];
   const missing: string[] = [];
 
   for (const term of terms) {
@@ -163,6 +239,7 @@ export async function tryHandleQuotationRequest(
         name: best.breadcrumb_name?.trim() || best.name,
         price: best.price,
         category: best.category,
+        productId: best.id ?? null,
       });
     } else {
       if (candidates[0]) {
@@ -212,6 +289,11 @@ export async function tryHandleQuotationRequest(
   // The prices are already in hand (matched[]). Whatever happens with the PDF,
   // the customer must leave with those prices — never an apology (Dec 2026).
   const plainQuote = formatPlainQuote(matched);
+
+  // Record the quote as a real quotations row NOW, before the PDF steps, so it's
+  // captured whether the customer ends up with the PDF or the text fallback —
+  // the prices are the same either way. Best-effort; never blocks delivery (§2.1).
+  await persistChatbotQuotation(msg, conversationId, matched);
 
   // Step 1 — render the PDF. A render failure (fonts, @react-pdf, bad data) is
   // logged distinctly from an upload failure so the Vercel log alone tells you

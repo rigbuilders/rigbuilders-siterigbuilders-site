@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { toProductCards, type ProductCard } from "@/lib/chatbot/product-knowledge";
 import type { MenuFilters } from "@/lib/chatbot/guided-menu";
+import { getActiveQuestions } from "@/lib/chatbot/build-questions";
 
 export const dynamic = "force-dynamic";
 
@@ -79,11 +80,27 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const step = req.nextUrl.searchParams.get("step");
   const filters = readFilters(req);
 
-  if (step !== "brands" && step !== "sockets" && step !== "products") {
+  if (step !== "brands" && step !== "sockets" && step !== "products" && step !== "budget") {
     return NextResponse.json({ error: "Unknown step" }, { status: 400 });
   }
 
   try {
+    // Budget bands come from the single source — the admin-editable
+    // `build_questions` 'budget' row — so the guided menu and the WhatsApp
+    // questionnaire can never offer different buckets. Each choice carries its
+    // numeric bounds so the widget routes a tap by the floor, not the label.
+    if (step === "budget") {
+      const questions = await getActiveQuestions();
+      const budget = questions.find((q) => q.briefKey === "budget");
+      const choices = (budget?.options ?? []).map((o) => ({
+        id: o.id,
+        label: o.label,
+        minBudget: o.minBudget ?? null,
+        maxBudget: o.maxBudget ?? null,
+      }));
+      return NextResponse.json({ step: "budget", choices });
+    }
+
     if (step === "brands") {
       if (!filters.category) return NextResponse.json({ error: "category is required" }, { status: 400 });
 

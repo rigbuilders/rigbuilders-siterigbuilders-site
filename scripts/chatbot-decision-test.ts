@@ -18,8 +18,10 @@ import { looksAutomated, preLlmMenuTrigger } from "../lib/chatbot/menu-trigger";
 import { isHandoffRequest } from "../lib/chatbot/handoff";
 import {
   isHighValueBudget,
+  isHighValueBand,
   looksLikeBudgetStatement,
   parseBudgetAmount,
+  HIGH_VALUE_THRESHOLD,
 } from "../lib/chatbot/high-value";
 import { looksLikeBuildRequest, parseBriefReplyId } from "../lib/chatbot/build-brief-flow";
 
@@ -154,6 +156,22 @@ const CASES: Case[] = [
     expect: "assistant",
     note: "a price question, not a lead — must reach the catalogue",
   },
+  // Website guided-menu band taps: the widget sends the band's FLOOR as the
+  // single figure (not the range label), so the free-text parser lands on the
+  // floor. This is the 28 Dec fix for the website channel — a ₹1.75-2L tap must
+  // not become a ₹2 lakh lead.
+  {
+    text: "I'd like a custom PC for gaming, budget around ₹1,75,000.",
+    channel: "website",
+    expect: "questionnaire",
+    note: "28 Dec — a 1.75-2L band tap routes by its floor, not the 2L ceiling",
+  },
+  {
+    text: "I'd like a custom PC for gaming, budget ₹2,00,000+.",
+    channel: "website",
+    expect: "high-value",
+    note: "the open top band (floor = 2L) still correctly diverts",
+  },
   {
     text: "do you stock ddr4 16gb 3200mhz",
     expect: "assistant",
@@ -229,7 +247,31 @@ for (const c of CASES.filter((x) => parseBudgetAmount(x.text) !== null)) {
   );
 }
 
+// Budget BAND TAPS are judged by the band's floor (minBudget), never by parsing
+// the label — a questionnaire/menu tap goes through isHighValueBand, not the
+// text parser. This is the 28 Dec fix: "₹1 lakh to ₹2 lakh" tapped is a ₹1 lakh
+// floor (questionnaire), even though the label parses to 2,00,000 (high-value).
+console.log("\nBudget band taps — routed by floor, not label\n" + "─".repeat(78));
+const BAND_CASES: { label: string; minBudget: number | null; expectHighValue: boolean; note: string }[] = [
+  { label: "₹50,000 – ₹1 lakh", minBudget: 50_000, expectHighValue: false, note: "floor well under" },
+  { label: "₹1 lakh – ₹1.25 lakh", minBudget: 100_000, expectHighValue: false, note: "28 Dec: ₹1 lakh floor is not a ₹2 lakh lead" },
+  { label: "₹1.75 lakh – ₹2 lakh", minBudget: 175_000, expectHighValue: false, note: "label parses to 2L, but the FLOOR is 1.75L → questionnaire" },
+  { label: "₹2 lakh +", minBudget: 200_000, expectHighValue: true, note: "open top band — floor at the threshold still diverts" },
+];
+for (const b of BAND_CASES) {
+  const got = isHighValueBand(b.minBudget);
+  const ok = got === b.expectHighValue;
+  if (!ok) failures++;
+  const labelParse = parseBudgetAmount(b.label);
+  const trap = labelParse !== null && labelParse >= HIGH_VALUE_THRESHOLD && !b.expectHighValue ? "  ⚠ label would misparse HIGH" : "";
+  console.log(
+    `${ok ? "ok  " : "FAIL"} ${b.label.padEnd(24)} floor ${(b.minBudget ?? 0).toLocaleString("en-IN").padStart(9)} → ${got ? "high-value" : "questionnaire"}${trap}`
+  );
+  if (!ok) console.log(`     ↳ ${b.note}`);
+}
+console.log("─".repeat(78));
+
 console.log(
-  `\n${failures === 0 ? "All cases routed as expected." : `${failures} of ${CASES.length} FAILED.`}\n`
+  `\n${failures === 0 ? "All cases routed as expected." : `${failures} FAILED.`}\n`
 );
 process.exit(failures === 0 ? 0 : 1);

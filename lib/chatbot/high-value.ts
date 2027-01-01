@@ -68,6 +68,24 @@ export function parseBudgetAmount(text: string): number | null {
 }
 
 /**
+ * High-value test for a BAND TAP, using the band's lower bound.
+ *
+ * WHY this exists separately from isHighValueBudget: a menu/questionnaire band
+ * is a bucket, and parsing its label takes the TOP of the range. On 28 Dec a
+ * customer who tapped "₹1 lakh to ₹2 lakh" was read as 2,00,000, tripped the
+ * threshold, and got the call-back path instead of the questionnaire — their
+ * real budget was ₹1.3 lakh. A tap must be judged by its FLOOR: someone who
+ * might spend ₹1 lakh is not a ₹2 lakh lead. Free text keeps isHighValueBudget,
+ * where taking the top ("up to 2 lakh") is the correct reading.
+ *
+ * Note the new ₹1.75–2 lakh band's label still parses to 2,00,000 — which is
+ * exactly why a tap must use minBudget (175000 → questionnaire), not the label.
+ */
+export function isHighValueBand(minBudget: number | null | undefined): boolean {
+  return (minBudget ?? 0) >= HIGH_VALUE_THRESHOLD;
+}
+
+/**
  * True when the message describes a budget at or above the threshold.
  *
  * Takes the message text rather than a parsed figure so callers don't each

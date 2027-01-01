@@ -1,5 +1,6 @@
 import { MENU_NODES, MENU_ROOT, getNode, type MenuFilters, type MenuOption } from "./guided-menu";
 import { resolveBrands, resolveProducts, resolveSockets } from "./menu-data";
+import { getActiveQuestions } from "./build-questions";
 import type { MenuState } from "./menu-state";
 
 /**
@@ -115,10 +116,30 @@ export async function buildMenuRender(
 /** Static options, or catalogue-resolved ones for a dynamic node. */
 async function resolveOptions(
   nodeId: string,
-  dynamic: "brands" | "sockets" | "products" | undefined,
+  dynamic: "brands" | "sockets" | "products" | "budget" | undefined,
   filters: MenuFilters
 ): Promise<MenuOption[]> {
   if (!dynamic) return MENU_NODES[nodeId]?.options ?? [];
+
+  if (dynamic === "budget") {
+    // Bands from the single source (build_questions), carrying their numeric
+    // bounds so the tap is routed by its floor (orchestrator case "build"),
+    // never by parsing the label. Keeps the old "I'm flexible" escape.
+    const questions = await getActiveQuestions();
+    const budget = questions.find((q) => q.briefKey === "budget");
+    const bands: MenuOption[] = (budget?.options ?? []).map((o) => ({
+      id: o.id,
+      label: o.label,
+      action: "build" as const,
+      minBudget: o.minBudget ?? null,
+      maxBudget: o.maxBudget ?? null,
+    }));
+    if (bands.length === 0) return [];
+    return [
+      ...bands,
+      { id: "flexible", label: "I'm flexible", action: "ai" as const, payload: "I'd like a custom PC build but I'm flexible on budget." },
+    ];
+  }
 
   if (dynamic === "brands") {
     const brands = await resolveBrands(filters);
@@ -158,7 +179,7 @@ export type MenuSelection =
   | { kind: "advance"; nodeId: string; filters: MenuFilters; label: string }
   | { kind: "product"; productId: string; label: string }
   | { kind: "ai"; seed?: string; label: string }
-  | { kind: "build"; label: string; useCase: string }
+  | { kind: "build"; label: string; useCase: string; minBudget: number | null; maxBudget: number | null }
   | { kind: "stale" };
 
 /**
@@ -197,7 +218,13 @@ export async function resolveMenuSelection(state: MenuState, replyId: string): P
   }
   if (option.action === "ai") return { kind: "ai", seed: option.payload, label: option.label };
   if (option.action === "build") {
-    return { kind: "build", label: option.label, useCase: state.trail[state.trail.length - 1]?.label ?? "general use" };
+    return {
+      kind: "build",
+      label: option.label,
+      useCase: state.trail[state.trail.length - 1]?.label ?? "general use",
+      minBudget: option.minBudget ?? null,
+      maxBudget: option.maxBudget ?? null,
+    };
   }
   if (!option.next) return { kind: "ai", label: option.label };
 

@@ -181,16 +181,37 @@ status before promising it.
 **There is no scheduler.** `vercel.json` contains only a `buildCommand`. No
 cron jobs, no queues, no background workers.
 
+**The account is on Vercel's Hobby plan, which allows cron but at most ONCE
+PER DAY**, firing anywhere inside the scheduled hour. So Vercel's own cron
+covers the daily brief and nothing else. (Vercel also marked Cron Jobs legacy
+in Dec 2026 in favour of Vercel Schedules — check that product's per-plan
+limits before assuming they match.)
+
+**Design the endpoint so the trigger doesn't matter.** It should compute what
+is due *right now*, be idempotent, and be safe to call twice or at irregular
+intervals. Then the scheduler is swappable, and it can be hit by hand.
+Frequency needs are modest: the sourcing SLA is 5 working hours, so every 30
+minutes is ample and hourly is tolerable.
+
 Options, in order of preference:
 
-1. **Vercel Cron Jobs** — add a `crons` array to `vercel.json` pointing at a
-   route. Simplest, no new service. **Check the account's plan first:** cron
-   frequency is plan-limited, and on the lowest tier it may be once per day,
-   which is not enough for the "customer waiting 2h" check. Ask the owner.
-2. **An external pinger** (cron-job.org, GitHub Actions schedule) hitting a
-   protected route. Free, more frequent, one more thing to own.
-3. The Android app doing checks in the background — **do not do this**. It
-   dies when the phone sleeps, which is exactly when you need the alert.
+1. **Supabase `pg_cron` + `pg_net`** — already in the stack, free tier, no new
+   vendor or trust boundary. `pg_cron` schedules; `pg_net` POSTs to the
+   protected route. Keep the shared secret in **Supabase Vault**, not a plain
+   settings row.
+2. **GitHub Actions scheduled workflow** — free, and the schedule is
+   version-controlled and reviewable, which the hosted options aren't. Two
+   caveats: scheduled runs can be delayed several minutes, and **GitHub
+   disables scheduled workflows in a repository with no commits for 60 days**
+   — a silent failure once the repo goes quiet.
+3. **cron-job.org** — free, minute granularity, quickest to set up. A third
+   party holding a secret URL.
+4. **UptimeRobot** — 5-minute pings, and doubles as uptime monitoring.
+5. **Vercel cron** — keep it for the once-daily brief regardless of which of
+   the above runs the frequent checks.
+6. The Android app doing background checks — **not as the scheduler**. It dies
+   when the phone sleeps, which is exactly when you need the alert. Firing a
+   check when the app is *opened* is a fine extra, never the mechanism.
 
 **Gate the cron route** with a secret (`CRON_SECRET` header, or Vercel's own
 cron authentication). It is public HTTP otherwise and it both reads customer

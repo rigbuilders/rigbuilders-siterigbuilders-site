@@ -112,7 +112,9 @@ export const OrderPDF = ({ order }: { order: any }) => {
     pincode: rawAddr.pincode || '',
   };
   const shipState = order?.shipping_address?.state || address.state || '';
-  const date = new Date(order?.created_at || Date.now()).toLocaleDateString('en-IN');
+  // Pin to IST so the printed date matches the IST business day (and the IST
+  // year baked into the order/invoice IDs), regardless of where this renders.
+  const date = new Date(order?.created_at || Date.now()).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
 
   const COMPANY_STATE = 'punjab';
   const supplyState = String(shipState).trim().toLowerCase();

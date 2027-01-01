@@ -18,6 +18,11 @@ export type AnswerType = "choice" | "text" | "choice_text";
 export interface QuestionOption {
   id: string;
   label: string;
+  // Budget bands only: explicit numeric bounds so a tap is routed by its FLOOR
+  // (minBudget) instead of re-parsing the label (which takes the top of the
+  // range — the 28 Dec misroute). maxBudget is null for the open top band.
+  minBudget?: number | null;
+  maxBudget?: number | null;
 }
 
 export interface BuildQuestion {

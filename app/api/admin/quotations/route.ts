@@ -72,6 +72,9 @@ const FIELDS = [
   "delivery", "data", "total",
   "customer_email", "customer_phone", "customer_address", "show_email", "show_phone", "show_address",
   "quote_date",
+  // Pipeline fields editable from the review screen (§6 editor). pipeline_status
+  // is NOT here — it only moves via the approve/request-changes/send routes.
+  "pricing_mode", "delivery_amount", "delivery_confirmed",
 ] as const;
 function pick(body: any) {
   const row: any = {};
@@ -168,7 +171,10 @@ export async function POST(req: Request) {
     }
     if (userId) row.user_id = userId;
 
-    // 3. Customer directory row (dedup by prior link → email → new).
+    // 3. Customer directory row. Dedupe prior link → email → PHONE → new, the
+    //    same order as /api/admin/customers. WHY phone too: a WhatsApp customer
+    //    with a phone and no email (Izyan) otherwise got a brand-new row on every
+    //    send, because the unique index is on email only (blueprint §2.2 / §7.1).
     try {
       const custPatch: any = { name: name || null, email: email || null, phone: phone || null, address: address || null, user_id: userId, updated_at: new Date().toISOString() };
       let customerId: string | null = prior?.customer_id || null;
@@ -178,6 +184,10 @@ export async function POST(req: Request) {
         let existingCust: any = null;
         if (email) {
           const { data } = await admin.from("customers").select("id").ilike("email", email).limit(1);
+          existingCust = data?.[0] || null;
+        }
+        if (!existingCust && phone) {
+          const { data } = await admin.from("customers").select("id").eq("phone", phone).limit(1);
           existingCust = data?.[0] || null;
         }
         if (existingCust) {

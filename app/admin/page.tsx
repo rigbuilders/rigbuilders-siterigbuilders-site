@@ -9,7 +9,7 @@ import {
   FaBox, FaClipboardList, FaPlusCircle, FaShoppingCart, FaTools,
   FaFileInvoice, FaChartPie, FaPenNib, FaTags, FaShieldAlt, FaArrowRight,
   FaComments, FaLayerGroup, FaTruck, FaKey, FaImages, FaHandshake,
-  FaFileInvoiceDollar, FaUsers, FaQuestionCircle, FaSearch, FaStream
+  FaFileInvoiceDollar, FaUsers, FaQuestionCircle, FaSearch, FaStream, FaInbox
 } from "react-icons/fa";
 
 type Item = { title: string; href: string; icon: React.ReactNode; desc: string };
@@ -46,6 +46,7 @@ export default function AdminDashboard() {
         { title: "Orders Overview", href: "/admin/ops/orders", icon: <FaClipboardList />, desc: "Every order at a glance — status, payment, built first." },
         { title: "Procurement", href: "/admin/ops/procurement", icon: <FaShoppingCart />, desc: "Buy parts, log costs, receive stock." },
         { title: "Build Station", href: "/admin/ops/builds", icon: <FaTools />, desc: "Assembly queue, QC checklist, packing." },
+        { title: "Shipping · Carrier Booking", href: "/admin/ops/shipping", icon: <FaTruck />, desc: "Book Delhivery or Blue Dart with COD — runs before Docs & Dispatch." },
         { title: "Docs & Dispatch", href: "/admin/ops/documents", icon: <FaFileInvoice />, desc: "Invoices, thank-you notes, mark shipped." },
         { title: "Shipping Hub", href: "/admin/shipping", icon: <FaTruck />, desc: "Blue Dart shipments and pickup addresses." },
         { title: "Master Order List", href: "/admin/orders", icon: <FaClipboardList />, desc: "Full archive — edit or delete any order." },
@@ -57,6 +58,7 @@ export default function AdminDashboard() {
       accent: "emerald",
       items: [
         { title: "Quotation Builder", href: "/admin/quotations", icon: <FaFileInvoiceDollar />, desc: "Build, save and send customer quotations." },
+        { title: "Sourcing Inbox", href: "/admin/sourcing", icon: <FaInbox />, desc: "Distributor requests, SLA countdown, parse & review replies into quotations." },
         { title: "Customers", href: "/admin/customers", icon: <FaUsers />, desc: "View, edit and manage customer records." },
         { title: "Distributors", href: "/admin/distributors", icon: <FaHandshake />, desc: "Supplier accounts and cost-price audits." },
         { title: "Financial Overview", href: "/admin/ops/finance", icon: <FaChartPie />, desc: "Revenue vs cost P&L and CA exports." },

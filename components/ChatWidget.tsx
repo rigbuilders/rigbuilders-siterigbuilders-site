@@ -468,6 +468,26 @@ export default function ChatWidget({ children }: { children: React.ReactNode }) 
           return true; // always render — "nothing in stock" is a real answer
         }
 
+        if (kind === "budget") {
+          // Bands come from build_questions (the single source) with numeric
+          // bounds. They start the build flow; the tap is routed by minBudget,
+          // not the label (see handleMenuSelect). Always rendered, with the
+          // "I'm flexible" escape kept from the old static node.
+          const bands: { id: string; label: string; minBudget?: number | null; maxBudget?: number | null }[] =
+            Array.isArray(data.choices) ? data.choices : [];
+          setMenuChoices([
+            ...bands.map((b) => ({
+              id: b.id,
+              label: b.label,
+              action: "build" as const,
+              minBudget: b.minBudget ?? null,
+              maxBudget: b.maxBudget ?? null,
+            })),
+            { id: "flexible", label: "I'm flexible", action: "ai" as const, payload: "I'd like a custom PC build but I'm flexible on budget." },
+          ]);
+          return true;
+        }
+
         const choices: { id: string; label: string; hint?: string }[] = Array.isArray(data.choices) ? data.choices : [];
         if (choices.length === 0) return false;
 
@@ -543,7 +563,19 @@ export default function ChatWidget({ children }: { children: React.ReactNode }) 
     if (option.action === "build") {
       setMenuNodeId(null);
       const useCase = menuTrail[menuTrail.length - 1]?.label ?? "general use";
-      await sendMessage(`I'd like a custom PC for ${useCase.toLowerCase()}, budget ${option.label}.`);
+      // Route by the band's FLOOR, never its label. The server reads a rupee
+      // figure out of this text, and a range label is read top-first — which is
+      // how a ₹1.3 lakh customer who tapped "₹1 lakh to ₹2 lakh" got the
+      // ₹2 lakh+ call-back path (28 Dec). Sending the lower bound as the single
+      // figure makes that reading land on the floor. The customer still sees the
+      // band they picked (echoed as their own bubble above).
+      const budgetText =
+        option.minBudget != null
+          ? option.maxBudget != null
+            ? `budget around ₹${option.minBudget.toLocaleString("en-IN")}`
+            : `budget ₹${option.minBudget.toLocaleString("en-IN")}+`
+          : `budget ${option.label}`;
+      await sendMessage(`I'd like a custom PC for ${useCase.toLowerCase()}, ${budgetText}.`);
       return;
     }
 

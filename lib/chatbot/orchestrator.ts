@@ -36,6 +36,7 @@ import { getProductDetail } from "./menu-data";
 import { IMAGE_ACK_MESSAGE, buildImageContext, describeImage } from "./vision";
 import {
   answerBrief,
+  budgetLowerBoundForOption,
   isBriefInProgress,
   looksLikeBuildRequest,
   parseBriefReplyId,
@@ -185,12 +186,24 @@ async function handleMenuTap(replyId: string, conversationId: string): Promise<M
       await clearMenuState(conversationId);
       return { kind: "ai", question: selection.seed ?? selection.label };
 
-    case "build":
+    case "build": {
       await clearMenuState(conversationId);
+      // Route by the band's FLOOR, not the label — the downstream build/high-value
+      // split reads a figure out of this text, and a range label is read
+      // top-first (the 28 Dec misroute). Send the lower bound as the single
+      // figure so that reading lands on the floor; the open top band keeps its
+      // "+" so a ₹2 lakh floor still correctly diverts.
+      const budgetText =
+        selection.minBudget != null
+          ? selection.maxBudget != null
+            ? `budget around ₹${selection.minBudget.toLocaleString("en-IN")}`
+            : `budget ₹${selection.minBudget.toLocaleString("en-IN")}+`
+          : `budget ${selection.label}`;
       return {
         kind: "ai",
-        question: `I'd like a custom PC for ${selection.useCase.toLowerCase()}, budget ${selection.label}.`,
+        question: `I'd like a custom PC for ${selection.useCase.toLowerCase()}, ${budgetText}.`,
       };
+    }
 
     case "product": {
       await clearMenuState(conversationId);
@@ -370,10 +383,17 @@ export async function handleMessage(
       // and ids mean nothing to them. The adapter puts the tapped title in
       // the message text as "[Customer selected: X]".
       const selected = msg.text.match(/\[Customer selected:\s*(.+?)\]/i)?.[1]?.trim();
-      const step = await answerBrief(conversation.id, selected || briefTap.optionId, {
-        channel: msg.channel,
-        customer: msg.externalUserId,
-      });
+      // A budget tap is routed by the band's floor, not its label. Resolve the
+      // bound here (we have the optionId) and pass it through; any other question
+      // leaves it undefined, so answerBrief keeps the free-text parser.
+      const budgetLowerBound =
+        briefTap.briefKey === "budget" ? await budgetLowerBoundForOption(briefTap.optionId) : undefined;
+      const step = await answerBrief(
+        conversation.id,
+        selected || briefTap.optionId,
+        { channel: msg.channel, customer: msg.externalUserId },
+        budgetLowerBound
+      );
       if (step) {
         await appendMessage(conversation.id, "assistant", step.text, "build-brief");
         return { text: step.text, menu: step.menu };

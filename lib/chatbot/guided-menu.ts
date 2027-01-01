@@ -52,6 +52,14 @@ export interface MenuOption {
   action?: MenuActionKind;
   /** Seed text for `action: "ai"`, destination for `action: "link"`. */
   payload?: string;
+  /**
+   * Budget bands (the dynamic "budget" step) only. The band's numeric floor and
+   * ceiling. A tap is routed by `minBudget` — never by parsing the label, which
+   * takes the top of the range and caused the 28 Dec high-value misroute.
+   * `maxBudget` is null for the open top band.
+   */
+  minBudget?: number | null;
+  maxBudget?: number | null;
 }
 
 export interface MenuNode {
@@ -69,7 +77,7 @@ export interface MenuNode {
    * widget, so a sparsely-populated attribute shortens the menu instead of
    * dead-ending it.
    */
-  dynamic?: "brands" | "sockets" | "products";
+  dynamic?: "brands" | "sockets" | "products" | "budget";
 }
 
 export const MENU_ROOT = "root";
@@ -117,16 +125,15 @@ export const MENU_NODES: Record<string, MenuNode> = {
     ].map((o) => ({ ...o, next: "build-budget" })),
   },
 
+  // Budget bands are resolved at runtime from the admin-editable `build_questions`
+  // 'budget' question (app/api/chatbot/menu/route.ts, step=budget) so the menu
+  // and the WhatsApp questionnaire can never offer different buckets — one source
+  // of truth. Each resolved option carries minBudget/maxBudget, and the tap is
+  // routed by the floor (see ChatWidget.handleMenuSelect), not the label.
   "build-budget": {
     id: "build-budget",
     prompt: "Roughly what budget are you working with?",
-    options: [
-      { id: "u50", label: "Under ₹50,000", action: "build" },
-      { id: "50-100", label: "₹50,000 to ₹1 lakh", action: "build" },
-      { id: "100-200", label: "₹1 lakh to ₹2 lakh", action: "build" },
-      { id: "o200", label: "Above ₹2 lakh", action: "build" },
-      { id: "flexible", label: "I'm flexible", action: "ai", payload: "I'd like a custom PC build but I'm flexible on budget." },
-    ],
+    dynamic: "budget",
   },
 
   // The prebuilt-range node was deleted along with its entry in the root

@@ -2,7 +2,7 @@ import { advanceBrief, clearBrief, describeBrief, getBrief, recordAnswer, setBri
 import { getActiveQuestions, type BuildQuestion } from "./build-questions";
 import { routeBuildRequest } from "./quote-routing";
 import { beginHighValueCapture } from "./high-value-flow";
-import { isHighValueBudget } from "./high-value";
+import { isHighValueBudget, isHighValueBand } from "./high-value";
 import type { MenuRender } from "./whatsapp-menu";
 
 /**
@@ -38,6 +38,19 @@ const BUILD_REQUEST = [
 
 export function looksLikeBuildRequest(text: string): boolean {
   return BUILD_REQUEST.some((pattern) => pattern.test(text));
+}
+
+/**
+ * The lower bound of a tapped budget band, resolved from the live `budget`
+ * question's options. Returns null when the option carries no bound (or isn't
+ * found). The caller passes this to answerBrief so a TAP is judged by the band's
+ * floor, not by parsing its label — see isHighValueBand / the 28 Dec misroute.
+ */
+export async function budgetLowerBoundForOption(optionId: string): Promise<number | null> {
+  const questions = await getActiveQuestions();
+  const budget = questions.find((q) => q.briefKey === "budget");
+  const option = budget?.options.find((o) => o.id === optionId);
+  return option?.minBudget ?? null;
 }
 
 export interface BriefStep {
@@ -137,7 +150,13 @@ export async function startBrief(
 export async function answerBrief(
   conversationId: string,
   value: string,
-  context: { channel: string; customer: string }
+  context: { channel: string; customer: string },
+  // Present ONLY when the answer is a tapped budget band: its numeric floor
+  // (or null). When provided, the high-value test uses the floor instead of
+  // parsing the label — a band is a bucket and its label's top is just the
+  // edge (28 Dec: "₹1 lakh to ₹2 lakh" tap read as 2,00,000 → wrong path).
+  // Undefined means free text, which keeps the label parser.
+  budgetLowerBound?: number | null
 ): Promise<BriefStep | null> {
   const brief = await getBrief(conversationId);
   const pendingKey = brief?.[PENDING_KEY];
@@ -145,12 +164,12 @@ export async function answerBrief(
 
   const progress = await recordAnswer(conversationId, pendingKey, value);
 
-  // The budget answer takes it out of questionnaire territory. "Above ₹2 lakh"
-  // is a tapped label, not a build-request phrase, so the detector in the
-  // orchestrator can't see it — this is the only place that can. Stop asking
-  // the remaining questions and get a person onto it instead; see
-  // high-value.ts for why.
-  if (pendingKey === "budget" && isHighValueBudget(value)) {
+  // The budget answer takes it out of questionnaire territory. A tapped band is
+  // judged by its floor; free text keeps the "up to 2 lakh" top-of-range reading.
+  // See high-value.ts for why, and the 28 Dec misroute this guards against.
+  const budgetIsHighValue =
+    budgetLowerBound !== undefined ? isHighValueBand(budgetLowerBound) : isHighValueBudget(value);
+  if (pendingKey === "budget" && budgetIsHighValue) {
     // Retire the pending marker first, so isBriefInProgress() stops claiming
     // the next message. Without this the customer's phone number would be
     // filed as an answer to the processor question.

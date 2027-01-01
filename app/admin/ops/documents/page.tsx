@@ -218,7 +218,9 @@ export default function DocumentsPage() {
     const { data: counter } = await supabase.from('counters').select('current_value').eq('name', 'invoice').single();
     const nextVal = (counter?.current_value || 0) + 1;
     
-    const year = new Date().getFullYear().toString().slice(-2);
+    // Year in IST (Asia/Kolkata), not the machine's local/UTC year, so the
+    // invoice year always matches the Indian business day.
+    const year = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", year: "numeric" }).format(new Date()).slice(-2);
     const newInvoiceNo = `INV-RB-${year}-${String(nextVal).padStart(3, '0')}`;
 
     // Update Order

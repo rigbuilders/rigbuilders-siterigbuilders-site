@@ -208,6 +208,53 @@ export async function POST(req: Request) {
       console.error("⚠️ Procurement seed crashed:", procCrash);
     }
 
+    // --- STEP 4.7: UPSERT CUSTOMER DIRECTORY ROW ---
+    // The website checkout previously skipped the `customers` table (only the
+    // manual ops/create flow, quotations and the chatbot created customers), so
+    // web buyers never appeared in the directory. Mirror the find-or-create used
+    // by /api/admin/customers: dedupe by email first, then phone; never overwrite
+    // a non-empty field with a blank; link the auth account when we have one.
+    // Non-fatal — must never break a paid order.
+    try {
+      const custEmail = (shippingAddress.email || "").trim().toLowerCase();
+      const custPhone = (shippingAddress.phone || "").trim();
+      const custName = (shippingAddress.fullName || "").trim();
+      const custAddress = `${shippingAddress.addressLine1 || ""}, ${shippingAddress.city || ""}, ${shippingAddress.pincode || ""}`.trim();
+
+      if (custEmail || custPhone) {
+        let existingCust: any = null;
+        if (custEmail) {
+          const { data } = await supabaseAdmin.from("customers").select("*").ilike("email", custEmail).limit(1);
+          existingCust = data?.[0] || null;
+        }
+        if (!existingCust && custPhone) {
+          const { data } = await supabaseAdmin.from("customers").select("*").eq("phone", custPhone).limit(1);
+          existingCust = data?.[0] || null;
+        }
+
+        if (existingCust) {
+          const patch: any = { updated_at: new Date().toISOString() };
+          if (custName) patch.name = custName;
+          if (custEmail) patch.email = custEmail;
+          if (custPhone) patch.phone = custPhone;
+          if (custAddress && custAddress !== ", ,") patch.address = custAddress;
+          if (!existingCust.user_id && dbUserId) patch.user_id = dbUserId;
+          await supabaseAdmin.from("customers").update(patch).eq("id", existingCust.id);
+        } else {
+          await supabaseAdmin.from("customers").insert({
+            name: custName || null,
+            email: custEmail || null,
+            phone: custPhone || null,
+            address: custAddress && custAddress !== ", ," ? custAddress : null,
+            user_id: dbUserId,
+            source: "checkout",
+          });
+        }
+      }
+    } catch (custCrash) {
+      console.error("⚠️ Customer upsert crashed:", custCrash);
+    }
+
     // --- STEP 5: SEND EMAIL ---
     if (resend) {
         // We catch email errors separately so they don't crash the order success screen
