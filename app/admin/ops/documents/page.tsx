@@ -388,7 +388,7 @@ export default function DocumentsPage() {
 
     if (error) { alert(error.message); return; }
 
-    alert("Order Dispatched. The customer is WhatsApp'd the AWB automatically once Blue Dart logs the pickup — or use 'WhatsApp AWB' to send now.");
+    alert("Order marked as shipped. Click 'Notify customer (dispatched)' to email them now (and WhatsApp if a tracking number is set).");
     setOrders(orders.map(o => o.id === order.id ? { ...o, status: 'shipped', awb_number: awb } : o));
     setSelectedOrder({ ...order, status: 'shipped', awb_number: awb });
   };
@@ -436,6 +436,27 @@ export default function DocumentsPage() {
     const json = await res.json().catch(() => ({}));
     if (res.ok) alert(`AWB ${awb} sent to the customer on WhatsApp.`);
     else alert(`Dispatched, but WhatsApp notification failed: ${json.error || "unknown error"}`);
+  };
+
+  // --- ONE-CLICK "we dispatched your order" — email (always) + WhatsApp (if set up).
+  // Works with or without a tracking number, regardless of carrier. ---
+  const notifyDispatch = async (order: any) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token;
+    if (!token) { alert("Your session expired — please sign in again."); return; }
+    const res = await fetch("/api/shipping/notify-dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ orderId: order.id, awb: order.awb_number || null }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok && !json.result) { alert(json.error || "Notification failed."); return; }
+    const r = json.result || {};
+    const lines = [
+      r.email ? `Email: ${r.email.ok ? "sent ✓" : "failed — " + (r.email.error || "")}` : null,
+      r.whatsapp ? `WhatsApp: ${r.whatsapp.ok ? "sent ✓" : "skipped — " + (r.whatsapp.error || "")}` : null,
+    ].filter(Boolean);
+    alert(`Dispatch notification\n\n${lines.join("\n")}`);
   };
 
   if (loading) return <div className="min-h-screen bg-[#121212] text-white flex items-center justify-center">Loading Documents...</div>;
@@ -530,6 +551,17 @@ export default function DocumentsPage() {
                                     className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded text-sm font-bold flex items-center gap-2"
                                 >
                                     <FaTruck /> Mark shipped
+                                </button>
+                            )}
+
+                            {/* ONE-CLICK DISPATCH NOTIFICATION — email always, WhatsApp if
+                                configured. Shown once shipped; works with or without an AWB. */}
+                            {selectedOrder.status === 'shipped' && (
+                                <button
+                                    onClick={() => notifyDispatch(selectedOrder)}
+                                    className="bg-brand-purple hover:bg-white hover:text-black text-white px-4 py-2 rounded text-sm font-bold flex items-center gap-2"
+                                >
+                                    <FaTruck /> Notify customer (dispatched)
                                 </button>
                             )}
 
